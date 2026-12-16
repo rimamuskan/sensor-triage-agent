@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -104,12 +104,3 @@ def connection_error_transport() -> httpx.MockTransport:
         raise httpx.ConnectError("connection refused", request=request)
 
     return httpx.MockTransport(handler)
-
-
-async def aclose_all(*clients: SensorPlatformClient) -> None:
-    """Close clients in tests that do not use ``async with``."""
-    for client in clients:
-        await client.aclose()
-
-
-AwaitableNone = Awaitable[None]
