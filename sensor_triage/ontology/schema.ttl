@@ -1,0 +1,350 @@
+# The sensor-triage ontology.
+#
+# What it describes: the sensor types the platform ingests, the metrics they
+# report, and the anomaly methods the platform runs over those metrics, with
+# the parameters each method takes and the default each parameter uses.
+#
+# What it deliberately does not describe: readings, anomaly rows, jobs and
+# quality scores. Those change with every upload and belong in the platform's
+# database and behind the REST tools. Device individuals are also not in this
+# file; graph.py adds them from the device list at load time, because the set
+# of devices changes with every job.
+#
+# Hand-written Turtle, parsed by rdflib. ONTOLOGY.md explains the vocabulary
+# choices, the three queries and where the numbers come from.
+
+@prefix st:      <https://rimamuskan.github.io/sensor-triage-agent/ontology#> .
+@prefix owl:     <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:     <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:     <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos:    <http://www.w3.org/2004/02/skos/core#> .
+@prefix sosa:    <http://www.w3.org/ns/sosa/> .
+@prefix qudt:    <http://qudt.org/schema/qudt/> .
+@prefix unit:    <http://qudt.org/vocab/unit/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+<https://rimamuskan.github.io/sensor-triage-agent/ontology>
+    a owl:Ontology ;
+    dcterms:title "Sensor Triage ontology"@en ;
+    dcterms:description "Sensor types, the metrics they report, and the anomaly methods the IoT sensor platform runs over those metrics."@en ;
+    dcterms:created "2026-12-17"^^xsd:date ;
+    owl:versionInfo "0.1.0" ;
+    rdfs:seeAlso <https://github.com/rimamuskan/sensor-triage-agent> ;
+    rdfs:seeAlso <http://www.w3.org/ns/sosa/> ;
+    skos:note "The namespace IRI is a placeholder: this graph is published as schema.ttl in the repository, not served from that host."@en .
+
+# ---------------------------------------------------------------------------
+# Classes
+# ---------------------------------------------------------------------------
+
+st:Device
+    a owl:Class ;
+    rdfs:subClassOf sosa:Platform ;
+    skos:prefLabel "Device"@en ;
+    skos:definition "A physical unit that reports readings, identified by a device id such as DEV-001. Modelled as a SOSA Platform because it hosts the sensors that do the observing."@en .
+
+st:SensorType
+    a owl:Class ;
+    rdfs:subClassOf sosa:Sensor ;
+    skos:prefLabel "Sensor type"@en ;
+    skos:definition "A kind of sensor, distinguished by the metric it observes. The platform's log format fixes one column per sensor type, so every device carries all three."@en .
+
+st:TemperatureSensor
+    a owl:Class ;
+    rdfs:subClassOf st:SensorType ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty sosa:observes ;
+        owl:hasValue st:temperature
+    ] ;
+    skos:prefLabel "Temperature sensor"@en .
+
+st:VibrationSensor
+    a owl:Class ;
+    rdfs:subClassOf st:SensorType ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty sosa:observes ;
+        owl:hasValue st:vibration
+    ] ;
+    skos:prefLabel "Vibration sensor"@en .
+
+st:HumiditySensor
+    a owl:Class ;
+    rdfs:subClassOf st:SensorType ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty sosa:observes ;
+        owl:hasValue st:humidity
+    ] ;
+    skos:prefLabel "Humidity sensor"@en .
+
+st:Metric
+    a owl:Class ;
+    rdfs:subClassOf sosa:ObservableProperty ;
+    skos:prefLabel "Metric"@en ;
+    skos:definition "A quantity a sensor reports. Each metric is scored separately because their scales differ by two orders of magnitude, so one global threshold across all three would flag every vibration reading and no temperature."@en .
+
+st:AnomalyMethod
+    a owl:Class ;
+    rdfs:subClassOf sosa:Procedure ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty st:appliesTo ;
+        owl:someValuesFrom st:Metric
+    ] ;
+    rdfs:subClassOf [
+        a owl:Restriction ;
+        owl:onProperty st:hasParameter ;
+        owl:minCardinality "1"^^xsd:nonNegativeInteger
+    ] ;
+    skos:prefLabel "Anomaly method"@en ;
+    skos:definition "A check that flags a reading as anomalous. Modelled as a SOSA Procedure, because it is the computational method applied to an observation. rdflib does not reason, so the two restrictions above state the intent and the test suite enforces it."@en .
+
+st:SeriesDistributionMethod
+    a owl:Class ;
+    rdfs:subClassOf st:AnomalyMethod ;
+    skos:prefLabel "Whole-series method"@en ;
+    skos:definition "Compares a reading with the scale of its own series: mean and standard deviation, or quantiles."@en .
+
+st:QuantileMethod
+    a owl:Class ;
+    rdfs:subClassOf st:SeriesDistributionMethod ;
+    skos:prefLabel "Quantile method"@en ;
+    skos:definition "A whole-series method built on quantiles rather than moments, so a few extreme values cannot inflate the scale."@en .
+
+st:ZScoreMethod
+    a owl:Class ;
+    rdfs:subClassOf st:SeriesDistributionMethod ;
+    skos:prefLabel "Z-score method"@en ;
+    skos:definition "A whole-series method built on the mean and the population standard deviation."@en .
+
+st:IQRMethod
+    a owl:Class ;
+    rdfs:subClassOf st:QuantileMethod ;
+    skos:prefLabel "IQR method"@en .
+
+st:LocalWindowMethod
+    a owl:Class ;
+    rdfs:subClassOf st:AnomalyMethod ;
+    skos:prefLabel "Local-window method"@en ;
+    skos:definition "Compares a reading with recent readings rather than with the whole series, so it adapts to drift."@en .
+
+st:SpikeMethod
+    a owl:Class ;
+    rdfs:subClassOf st:LocalWindowMethod ;
+    skos:prefLabel "Spike method"@en .
+
+st:MethodParameter
+    a owl:Class ;
+    skos:prefLabel "Method parameter"@en ;
+    skos:definition "A tunable a method reads. Where the parameter mirrors a setting in the platform's app/config.py, st:configKey names that setting."@en .
+
+# ---------------------------------------------------------------------------
+# Properties
+# ---------------------------------------------------------------------------
+
+st:appliesTo
+    a owl:ObjectProperty ;
+    rdfs:domain st:AnomalyMethod ;
+    rdfs:range st:Metric ;
+    skos:prefLabel "applies to"@en ;
+    skos:definition "The metric this method is run over. All three methods run on all three metrics, per device."@en .
+
+st:hasParameter
+    a owl:ObjectProperty ;
+    rdfs:domain st:AnomalyMethod ;
+    rdfs:range st:MethodParameter ;
+    skos:prefLabel "has parameter"@en .
+
+st:metricKey
+    a owl:DatatypeProperty ;
+    rdfs:domain st:Metric ;
+    rdfs:range xsd:string ;
+    skos:prefLabel "metric key"@en ;
+    skos:definition "The value this metric goes by in the platform's API and database, e.g. the metric argument of GET /anomalies."@en .
+
+st:methodKey
+    a owl:DatatypeProperty ;
+    rdfs:domain st:AnomalyMethod ;
+    rdfs:range xsd:string ;
+    skos:prefLabel "method key"@en ;
+    skos:definition "The value this method goes by in an anomaly row's method field."@en .
+
+st:parameterKey
+    a owl:DatatypeProperty ;
+    rdfs:domain st:MethodParameter ;
+    rdfs:range xsd:string ;
+    skos:prefLabel "parameter key"@en .
+
+st:configKey
+    a owl:DatatypeProperty ;
+    rdfs:domain st:MethodParameter ;
+    rdfs:range xsd:string ;
+    skos:prefLabel "config key"@en ;
+    skos:definition "The environment variable, and the field in the platform's app/config.py, that sets this parameter. Absent when the value is fixed in code."@en .
+
+st:defaultValue
+    a owl:DatatypeProperty ;
+    rdfs:domain st:MethodParameter ;
+    skos:prefLabel "default value"@en ;
+    skos:definition "The value the platform ships with, as read from app/config.py on 2026-12-17."@en .
+
+st:parameterUnit
+    a owl:DatatypeProperty ;
+    rdfs:domain st:MethodParameter ;
+    rdfs:range xsd:string ;
+    skos:prefLabel "parameter unit"@en ;
+    skos:definition "What the number counts. A literal rather than a QUDT unit because these are readings, standard deviations and IQR multiples, not physical units."@en .
+
+st:unit
+    a owl:ObjectProperty ;
+    rdfs:domain st:Metric ;
+    rdfs:range qudt:Unit ;
+    skos:prefLabel "unit"@en .
+
+st:plausibleMin
+    a owl:DatatypeProperty ;
+    rdfs:domain st:Metric ;
+    rdfs:range xsd:decimal ;
+    skos:prefLabel "plausible minimum"@en ;
+    skos:definition "The low end of the physically plausible range. A value outside it is rejected at validation, not flagged as an anomaly."@en .
+
+st:plausibleMax
+    a owl:DatatypeProperty ;
+    rdfs:domain st:Metric ;
+    rdfs:range xsd:decimal ;
+    skos:prefLabel "plausible maximum"@en ;
+    skos:definition "The high end of the physically plausible range. A value outside it is rejected at validation, not flagged as an anomaly."@en .
+
+# ---------------------------------------------------------------------------
+# Metrics, with the unit and the validation range from the platform's config
+# ---------------------------------------------------------------------------
+
+st:temperature
+    a owl:NamedIndividual, st:Metric ;
+    skos:prefLabel "Temperature"@en ;
+    st:metricKey "temperature" ;
+    st:unit unit:DEG_C ;
+    st:plausibleMin "-50.0"^^xsd:decimal ;
+    st:plausibleMax "150.0"^^xsd:decimal ;
+    skos:definition "Degrees Celsius. The slowest-moving of the three metrics, and the one whose drift the sample data injects on some devices."@en .
+
+st:vibration
+    a owl:NamedIndividual, st:Metric ;
+    skos:prefLabel "Vibration"@en ;
+    st:metricKey "vibration" ;
+    st:unit st:VibrationIndex ;
+    st:plausibleMin "0.0"^^xsd:decimal ;
+    st:plausibleMax "500.0"^^xsd:decimal ;
+    skos:definition "A dimensionless index on the platform's own scale, not a physical unit. The noisiest of the three, and the skewed one: it is why IQR flags more cells than z-score on the sample data."@en .
+
+st:humidity
+    a owl:NamedIndividual, st:Metric ;
+    skos:prefLabel "Humidity"@en ;
+    st:metricKey "humidity" ;
+    st:unit unit:PERCENT ;
+    st:plausibleMin "0.0"^^xsd:decimal ;
+    st:plausibleMax "100.0"^^xsd:decimal ;
+    skos:definition "Relative humidity as a percentage, with a slow downward drift in the sample data."@en .
+
+# A unit defined here rather than in QUDT, because the platform's vibration
+# scale is its own. Declared with QUDT's class so a consumer can still tell it
+# is a unit and that it carries no dimension.
+st:VibrationIndex
+    a qudt:DimensionlessUnit ;
+    skos:prefLabel "vibration index"@en ;
+    skos:definition "The platform's own dimensionless vibration scale, 0 to 500. Not a physical unit and not convertible to one."@en .
+
+# ---------------------------------------------------------------------------
+# Methods, their parameters, and the metrics they run over
+# ---------------------------------------------------------------------------
+
+st:zscore
+    a owl:NamedIndividual, st:ZScoreMethod ;
+    skos:prefLabel "z-score"@en ;
+    st:methodKey "zscore" ;
+    st:appliesTo st:temperature, st:vibration, st:humidity ;
+    st:hasParameter st:zscoreThreshold, st:stdDdof, st:minReadings ;
+    skos:definition "Flags a reading when |x - mean| / std exceeds the threshold, using the population standard deviation."@en ;
+    skos:note "Assumes roughly symmetric data. A long tail inflates the standard deviation and hides real outliers, and a tight cluster makes trivial deviations look extreme. If the standard deviation is zero the check is skipped rather than dividing by zero."@en .
+
+st:iqr
+    a owl:NamedIndividual, st:IQRMethod ;
+    skos:prefLabel "IQR"@en ;
+    st:methodKey "iqr" ;
+    st:appliesTo st:temperature, st:vibration, st:humidity ;
+    st:hasParameter st:iqrMultiplier, st:minReadings ;
+    skos:definition "Flags a reading outside Q1 - k*IQR or Q3 + k*IQR, the Tukey fences a box plot draws its whiskers at."@en ;
+    skos:note "Uses quantiles, so a few extreme values cannot inflate the scale the way they inflate a standard deviation. On the sample data it flags far more cells than z-score, because the vibration distribution is skewed and the quartiles stay tight. If the spread is zero the check is skipped."@en .
+
+st:spike
+    a owl:NamedIndividual, st:SpikeMethod ;
+    skos:prefLabel "spike"@en ;
+    st:methodKey "spike" ;
+    st:appliesTo st:temperature, st:vibration, st:humidity ;
+    st:hasParameter st:spikeWindow, st:minPriorReadings, st:spikeStdThreshold, st:minReadings ;
+    skos:definition "Flags a sudden jump away from recent history: |x - median(previous readings)| / device_std above the threshold."@en ;
+    skos:note "Two deliberate choices. The reference window is the readings before the current one, because a value inside its own window drags the window's statistics toward itself. The scale is the device's own standard deviation, not the window's, because a rolling standard deviation over seven near-identical readings is unstable and produced a flood of false flags."@en .
+
+st:zscoreThreshold
+    a owl:NamedIndividual, st:MethodParameter ;
+    skos:prefLabel "z-score threshold"@en ;
+    st:parameterKey "zscore_threshold" ;
+    st:configKey "IOT_ZSCORE_THRESHOLD" ;
+    st:defaultValue "3.0"^^xsd:decimal ;
+    st:parameterUnit "standard deviations"@en ;
+    skos:definition "A reading is flagged when the absolute z-score is greater than this."@en .
+
+st:stdDdof
+    a owl:NamedIndividual, st:MethodParameter ;
+    skos:prefLabel "standard deviation ddof"@en ;
+    st:parameterKey "std_ddof" ;
+    st:defaultValue "0"^^xsd:integer ;
+    st:parameterUnit "delta degrees of freedom"@en ;
+    skos:definition "0 means the population standard deviation. Fixed in app/services/anomaly.py and not read from config, so it has no st:configKey."@en .
+
+st:iqrMultiplier
+    a owl:NamedIndividual, st:MethodParameter ;
+    skos:prefLabel "IQR multiplier"@en ;
+    st:parameterKey "iqr_multiplier" ;
+    st:configKey "IOT_IQR_MULTIPLIER" ;
+    st:defaultValue "1.5"^^xsd:decimal ;
+    st:parameterUnit "IQR multiples"@en ;
+    skos:definition "How far outside the quartiles the fences sit, in units of IQR. 1.5 is Tukey's rule."@en .
+
+st:spikeWindow
+    a owl:NamedIndividual, st:MethodParameter ;
+    skos:prefLabel "spike window"@en ;
+    st:parameterKey "spike_window" ;
+    st:configKey "IOT_SPIKE_WINDOW" ;
+    st:defaultValue "7"^^xsd:integer ;
+    st:parameterUnit "readings"@en ;
+    skos:definition "How many previous readings the reference median is taken over."@en .
+
+st:minPriorReadings
+    a owl:NamedIndividual, st:MethodParameter ;
+    skos:prefLabel "minimum prior readings"@en ;
+    st:parameterKey "min_prior_readings" ;
+    st:defaultValue "3"^^xsd:integer ;
+    st:parameterUnit "readings"@en ;
+    skos:definition "How many previous readings must exist before the reference median counts. Computed as max(2, spike_window // 2) in app/services/anomaly.py, so it follows the window and is not separately configurable. docs/anomaly-methods.md says four; the code produces three at the default window of seven, and this graph follows the code."@en .
+
+st:spikeStdThreshold
+    a owl:NamedIndividual, st:MethodParameter ;
+    skos:prefLabel "spike threshold"@en ;
+    st:parameterKey "spike_std_threshold" ;
+    st:configKey "IOT_SPIKE_STD_THRESHOLD" ;
+    st:defaultValue "4.0"^^xsd:decimal ;
+    st:parameterUnit "device standard deviations"@en ;
+    skos:definition "A reading is flagged when the jump from the reference median exceeds this many standard deviations of the device's own series."@en .
+
+st:minReadings
+    a owl:NamedIndividual, st:MethodParameter ;
+    skos:prefLabel "minimum readings"@en ;
+    st:parameterKey "min_readings" ;
+    st:configKey "IOT_MIN_READINGS_FOR_ANOMALY" ;
+    st:defaultValue "10"^^xsd:integer ;
+    st:parameterUnit "readings"@en ;
+    skos:definition "A device with fewer readings than this is skipped entirely, and so is a metric with fewer observed values. Imputed cells never count as observed. Shared by all three methods, so it hangs off each of them."@en .

@@ -7,6 +7,13 @@ httpx==0.29.0
 pydantic==2.14.4
 pydantic-settings==2.15.0
 
+# Ontology layer (sensor_triage/ontology): RDF and SPARQL for the method
+# vocabulary. Pure Python, a 0.6 MB wheel, no model download, and the MCP server
+# imports it to serve get_method_parameters, so it belongs in the base install
+# rather than an optional extra: an extra would leave the fourth tool silently
+# unavailable to anyone who installed only the defaults.
+rdflib==7.6.0
+
 # Only needed for tests (the fake platform) and for running it by hand.
 fastapi==0.162.5
 uvicorn==0.54.0
