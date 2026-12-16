@@ -210,7 +210,7 @@ pip install -r requirements.txt -r requirements-rag.txt
 
 cp .env.example .env      # set SENSOR_API_KEY, and LLM_API_KEY for real answers
 
-python -m pytest          # 109 tests, no keys, no network, no model downloads
+python -m pytest          # 110 tests, no keys, no network, no model downloads
 ```
 
 Ask the agent something, against a stand-in platform:
@@ -285,7 +285,7 @@ or a bad argument.
 
 ## Tests
 
-`python -m pytest` runs 109 tests in about two seconds, with no API keys and no
+`python -m pytest` runs 110 tests in about two seconds, with no API keys and no
 network:
 
 - `tests/test_platform_client.py` covers success, retry-then-success, retry
