@@ -81,14 +81,27 @@ async def test_exhausted_retries_become_a_structured_error(
     assert counter.calls == 3
 
 
-async def test_server_registers_exactly_three_tools() -> None:
-    """The spec says three tools, so a fourth cannot sneak in unnoticed."""
+async def test_server_registers_the_three_rest_tools_and_the_ontology_tool() -> None:
+    """The spec says three REST tools; the ontology tool is the fourth, on purpose."""
     listed = await server.list_tools()
     assert {tool.name for tool in listed} == {
         "list_anomalies",
         "get_quality_score",
         "get_device_stats",
+        "get_method_parameters",
     }
+
+
+async def test_the_ontology_tool_works_with_no_platform_at_all() -> None:
+    """It reads the graph, so it must not need a client, a key or a network."""
+    result = await server.call_tool("get_method_parameters", {"method": "iqr"})
+
+    assert result.is_error is False
+    assert result.structured_content["ok"] is True
+    assert [row["key"] for row in result.structured_content["data"]["parameters"]] == [
+        "iqr_multiplier",
+        "min_readings",
+    ]
 
 
 async def test_mcp_tool_call_returns_structured_content(

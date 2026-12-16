@@ -1,8 +1,13 @@
-"""MCP server: the sensor platform, exposed as three tools.
+"""MCP server: the sensor platform, exposed as four tools.
 
 Run it with ``python -m sensor_triage.mcp_server``. It speaks MCP over stdio,
 which is how an MCP client launches it: Claude Desktop, or the LangGraph agent
 built in Stage 2.
+
+Three tools wrap REST endpoints. ``get_method_parameters`` answers from the
+ontology instead: it is the one question about the platform's own methods that
+the REST API cannot answer, because an anomaly row carries the method's name and
+score but never its thresholds.
 
 Note on naming: the MCP Python SDK renamed ``FastMCP`` to ``MCPServer`` in
 v2.0. Most tutorials online still show ``from mcp.server.fastmcp import
@@ -81,6 +86,20 @@ async def get_device_stats(
         return await tools.get_device_stats(
             client, device_id, from_ts=from_ts, to_ts=to_ts
         )
+
+
+@server.tool()
+async def get_method_parameters(method: str) -> dict[str, Any]:
+    """The parameters one anomaly method takes, with the default each one uses.
+
+    Answered from the project's ontology, so it needs no API key and no network.
+    Use it to explain why a value was flagged, or what a threshold is set to.
+
+    Args:
+        method: "zscore", "iqr" or "spike", the values an anomaly row's method
+            field uses. "z-score" and other spellings are accepted too.
+    """
+    return await tools.get_method_parameters(method)
 
 
 def main() -> None:

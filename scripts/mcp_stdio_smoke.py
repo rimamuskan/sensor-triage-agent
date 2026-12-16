@@ -46,7 +46,22 @@ async def main() -> int:
             error = (missing.structured_content or {}).get("error", {})
             print("unknown device code:", error.get("code"))
 
-    expected = {"list_anomalies", "get_quality_score", "get_device_stats"}
+            # The ontology tool needs no platform: it reads the graph.
+            params = await session.call_tool(
+                "get_method_parameters", {"method": "spike"}
+            )
+            keys = [
+                row["key"]
+                for row in (params.structured_content or {}).get("data", {}).get("parameters", [])
+            ]
+            print("spike parameters:", keys)
+
+    expected = {
+        "list_anomalies",
+        "get_quality_score",
+        "get_device_stats",
+        "get_method_parameters",
+    }
     return 0 if set(names) == expected else 1
 
 
