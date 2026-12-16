@@ -16,7 +16,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 
 Intent = Literal["anomalies", "quality_score", "device_stats", "unknown"]
-Status = Literal["new", "unclear", "tool_ok", "tool_failed", "answered", "escalated"]
+Status = Literal[
+    "new", "unclear", "tool_ok", "tool_failed", "model_failed", "answered", "escalated"
+]
 Metric = Literal["temperature", "vibration", "humidity"]
 
 

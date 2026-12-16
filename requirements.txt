@@ -1,6 +1,7 @@
+langgraph==1.2.25
+
 # MCP Python SDK. v2 renamed FastMCP to MCPServer, so pin it: tutorials that
 # show `from mcp.server.fastmcp import FastMCP` are v1 and will not import here.
-langgraph==1.2.25
 mcp==2.3.0
 httpx==0.29.0
 pydantic==2.14.4

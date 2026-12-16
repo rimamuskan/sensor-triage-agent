@@ -229,3 +229,37 @@ async def test_graph_has_exactly_three_nodes(make_client: MakeClient) -> None:
     names = set(compiled.get_graph().nodes)
     assert {"classify_question", "call_tool", "write_summary"} <= names
     assert names - {"__start__", "__end__", "classify_question", "call_tool", "write_summary"} == set()
+
+
+# --- a failing model must not become a traceback ------------------------
+
+
+async def test_model_failure_at_classification_escalates_without_a_tool(
+    make_client: MakeClient,
+) -> None:
+    from sensor_triage.errors import LLMError
+
+    client, counter = make_client()
+    stub = StubLLM(classify_error=LLMError("the model endpoint returned 429", status=429))
+
+    state = await run_agent(ANOMALY_QUESTION, deps=AgentDeps(llm=stub, client=client))
+
+    assert counter.calls == 0, "no tool call if the question was never understood"
+    assert state.status == "escalated"
+    assert "model call failed" in state.answer
+    assert "llm_error" in state.answer
+
+
+async def test_model_failure_at_summary_returns_the_raw_data(
+    make_client: MakeClient,
+) -> None:
+    from sensor_triage.errors import LLMError
+
+    client, _ = make_client()
+    stub = StubLLM(anomaly_classification(), summary_error=LLMError("provider down"))
+
+    state = await run_agent(ANOMALY_QUESTION, deps=AgentDeps(llm=stub, client=client))
+
+    assert state.status == "escalated"
+    assert "could not write a summary" in state.answer
+    assert '"total": 2' in state.answer, "the real data still reaches the user"

@@ -11,15 +11,22 @@ The graph has exactly three nodes by design. Escalation is a branch inside
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
 from sensor_triage import tools
 from sensor_triage.agent.llm import LLM
 from sensor_triage.agent.state import AgentState, Classification
+from sensor_triage.errors import LLMError
 from sensor_triage.platform_client import SensorPlatformClient
 
 MAX_ATTEMPTS = 2  # the first call, plus one retry
+
+MODEL_FAILED_MESSAGE = (
+    "The model call failed, so I could not work out what to ask the platform. "
+    "Cause: {code} ({message}). Nothing was retrieved and nothing is estimated."
+)
 
 CLARIFY_MESSAGE = (
     "I can't answer that from this platform. I can report flagged anomalies, "
@@ -79,7 +86,17 @@ def escalation_message(error: dict[str, Any], attempts: int) -> str:
 
 async def classify_question(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
     """Ask the model what the question wants, then decide the tool call."""
-    classification = await deps.llm.classify(state.question)
+    try:
+        classification = await deps.llm.classify(state.question)
+    except LLMError as exc:
+        return {
+            "status": "model_failed",
+            "tool_name": None,
+            "tool_args": {},
+            "tool_result": {"ok": False, "error": exc.to_dict()},
+            "trace": [f"classify_question: model failed ({exc.code})"],
+        }
+
     tool_name, tool_args = tool_call_for(classification)
     if tool_name is None:
         return {
@@ -130,9 +147,35 @@ async def call_tool(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
 
 async def write_summary(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
     """Write the answer, or escalate honestly. The only node that talks to the model twice."""
+    if state.status == "model_failed":
+        error = (state.tool_result or {}).get("error", {}) or {}
+        return {
+            "status": "escalated",
+            "answer": MODEL_FAILED_MESSAGE.format(
+                code=error.get("code", "llm_error"),
+                message=error.get("message", "no detail"),
+            ),
+            "trace": ["write_summary: escalated, the model never classified the question"],
+        }
+
     if state.status == "tool_ok":
         data = (state.tool_result or {}).get("data", {})
-        answer = await deps.llm.summarise(state.question, state.tool_name or "", data)
+        try:
+            answer = await deps.llm.summarise(
+                state.question, state.tool_name or "", data
+            )
+        except LLMError as exc:
+            raw = json.dumps(data, default=str)
+            if len(raw) > 800:
+                raw = raw[:800] + "... (truncated)"
+            return {
+                "status": "escalated",
+                "answer": (
+                    "I retrieved the data but could not write a summary "
+                    f"({exc.code}). Raw tool result, unedited: {raw}"
+                ),
+                "trace": [f"write_summary: model failed at summary ({exc.code}), returned raw data"],
+            }
         return {
             "status": "answered",
             "answer": answer,

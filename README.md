@@ -77,6 +77,11 @@ get the second attempt. That is a deliberate change from "always retry once".
 without naming one, the classifier returns no tool, `call_tool` never runs, and
 the answer asks for the missing detail.
 
+**A failing model does not crash the run.** If the model call fails at
+classification, the answer says the model call failed and that nothing was
+retrieved. If it fails while writing the summary, the answer says so and returns
+the raw tool result unedited, because the data was real and worth keeping.
+
 **The model is swappable.** `sensor_triage/agent/llm.py` defines a two-method
 protocol (`classify`, `summarise`). The real implementation posts to any
 OpenAI-shaped `/chat/completions` endpoint, so OpenAI, Groq, OpenRouter, Ollama
@@ -109,7 +114,7 @@ pip install -r requirements.txt
 
 cp .env.example .env      # set SENSOR_API_KEY, and LLM_API_KEY for real answers
 
-python -m pytest          # 41 tests, no keys, no network
+python -m pytest          # 43 tests, no keys, no network
 ```
 
 Ask the agent something, against a stand-in platform:
@@ -184,7 +189,7 @@ or a bad argument.
 
 ## Tests
 
-`python -m pytest` runs 41 tests in about a second, with no API keys and no
+`python -m pytest` runs 43 tests in about a second, with no API keys and no
 network:
 
 - `tests/test_platform_client.py` covers success, retry-then-success, retry
@@ -196,7 +201,8 @@ network:
 - `tests/test_agent.py` tests each node alone (including that a node does not
   mutate the state it was given), then whole graph runs: answered, retried then
   escalated, permanent failure not retried, out-of-scope question with zero tool
-  calls, and a check that the graph still has exactly three nodes.
+  calls, a failing model at classification and at summary, and a check that the
+  graph still has exactly three nodes.
 - `tests/test_llm.py` checks the provider client against a mock transport: the
   request body, the JSON-mode classification, the summary prompt, and typed
   errors for a 429, junk output and a missing key.
