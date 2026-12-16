@@ -18,7 +18,8 @@ and it is where the question and the intermediate results actually live.
 | Counts, scores, per-device statistics | REST tool (`list_anomalies`, `get_quality_score`, `get_device_stats`) | Changes with every upload. Must be exact, attributable and recomputable. An index of numbers would be stale within minutes and wrong without saying so. | Nothing. This is the whole reason the platform exists. |
 | Which devices exist | REST tool (`/devices`) | Same reason: the set changes with each job. | Nothing. |
 | Method definitions: what IQR, z-score and spike do, why the spike window is the previous one, how the quality score is weighted | RAG index | Stable prose, many small facts, only needed when someone asks "how" rather than "what". Retrieval keeps them out of the prompt and keeps provenance. | If method questions turn out to be rare, move a one-line summary into the prompt and drop the index. |
-| Threshold values (`3.0`, `1.5`, `4.0`, window `7`, minimum `10` readings) | RAG index today, and that is a known weakness | They are part of the method prose, so they index naturally. But they also live in the platform's `config.py`, which means two sources of truth. | Generate the docs from `config.py` at index time, or expose a `get_config` tool. See open question 2. |
+| Threshold values (`3.0`, `1.5`, `4.0`, window `7`, minimum `10` readings) | RAG index for the prose, RDF graph for the defaults, and that is a known weakness | They are part of the method prose, so they index naturally, and they are the parameters the `get_method_parameters` tool returns. But they also live in the platform's `config.py`, which means three sources of truth, one of them now queryable. | Generate both the docs and the graph from `config.py`, or expose a `get_config` tool. See open question 1 and open question 10. |
+| The method vocabulary: which methods exist, which metric each runs over, what parameters and defaults each takes | RDF graph (`sensor_triage/ontology/schema.ttl`), with one query exposed as an MCP tool | Relational, stable and small: three methods, six parameters, nine method-metric edges. It used to be split between prose and the platform's constants, and neither could answer "what does spike take" without a reader or a round trip. A graph answers it exactly, and the tool needs no key and no network. | If the vocabulary shrank to a dozen facts, a JSON file would do. If it grew to include sites, maintenance windows and sensor models, it becomes the entity graph the next section describes. |
 | The API surface: endpoints, parameters, status codes | Tool docstrings for the machine-readable shape; RAG index for the prose | The schema is already machine-provided by MCP, so repeating it in the prompt invites drift. The prose version ("what does 409 mean here") is a documentation question. | If the tool list grows past a handful, the prose belongs in the index only. |
 | Behavioural rules: never invent a number, escalate instead of guessing, ask for a device id, retry only transient failures | Prompt | They are constraints, not knowledge. They are short, fixed, and must apply on every turn without a retrieval step. | If the rules grow into a policy library, they become a config file the prompt is built from. |
 | Error codes and what they mean | Prompt (short table), duplicated in the tool envelope | The agent needs them exactly when a call has failed. A retrieval round trip at that moment adds a second thing that can fail. The envelope carries `retryable`, so the rule is mostly mechanical. | If the code list grows, move it to a tool docstring and keep the routing rule in the prompt. |
@@ -48,21 +49,41 @@ node. It is that the first version was defensible, the constraint was real, and
 the change was made when the constraint was lifted rather than left in place out
 of momentum.
 
-## Why there is no ontology here
+## Why the ontology is small, and what changed
 
-The role mentions OWL/RDF and SPARQL. This project does not need them, and
-pretending otherwise would be the wrong lesson. An ontology earns its cost when
-there are many entity types with relationships that must be queried
-structurally: devices belong to sites, sites have maintenance windows, a reading
-belongs to a device state. This project has one entity type (a reading), one
+An earlier version of this file argued that there was no ontology here, and it
+was right about the data. This project has one entity type (a reading), one
 aggregate (a device) and one container (a job). Those fit in a table, and a graph
-database over them would be a slower way to answer the same questions.
+over the readings would be a slower way to answer the same questions.
 
-What would change that: if the platform grew sites, maintenance events and
-sensor models, and the questions became relational ("which sensors of this model
-at this site drifted after the last service"), a small ontology with a SPARQL
-endpoint would start to pay for itself, and the agent would get a fourth tool
-instead of a bigger index.
+It was wrong about the vocabulary. Which anomaly methods exist, which metric each
+one runs over, what parameters each takes and what the defaults are: that is
+relational, it is stable, and it had no home. It lived as prose in
+`docs/anomaly-methods.md` for the retrieval index and as constants in the
+platform's `config.py` for the code, and neither can answer "what does spike
+take" without a reader or a round trip.
+
+So the graph holds the vocabulary and nothing else: 246 triples of hand-written
+Turtle, one individual per device, three SPARQL queries, and one of them exposed
+as an MCP tool. `ONTOLOGY.md` has the vocabulary choice and the queries.
+
+What it cost: a dependency (rdflib, 0.6 MB, in the base install because the MCP
+server imports it), a third copy of five threshold numbers, and a graph to keep
+in step with the platform's config. What it bought: one question the REST API
+cannot answer, answered exactly, with no key and no network, and a vocabulary a
+person can read as Turtle instead of inferring from prose.
+
+The condition named in the earlier version, sites and maintenance windows and
+sensor models, still has not happened, and the graph does not pretend it has.
+There is no site in it and no reading. If the platform grows those entities, the
+same graph starts carrying them and the earlier argument comes back into force:
+the ontology would earn its keep on data, not only on vocabulary.
+
+The honest limit: three of the four MCP tools are REST wrappers and one is a
+graph lookup, and the agent's classifier still routes only the REST three. The
+tool is exposed to any MCP client and callable in-process; wiring it into
+`CLASSIFY_PROMPT` needs a fifth intent and new golden cases, so it is a next
+step rather than a claim.
 
 ## Open questions
 
@@ -116,3 +137,25 @@ instead of a bigger index.
 9. **No reranker and no hybrid search.** At five documents, a reranker would be
     ceremony. *Lean:* if questions start failing on exact identifiers rather than
     meaning, add BM25 alongside the vectors before reaching for a reranker.
+
+10. **The thresholds now have three copies.** `app/config.py`, the prose in
+    `docs/anomaly-methods.md`, and `st:defaultValue` in the ontology. A test
+    compares the graph with the prose, so those two cannot drift silently, but
+    neither is generated from the config, which is the only one that runs.
+    *Lean:* generate both from `config.py`, the same fix open question 1 wants.
+    The comparison already surfaced one disagreement to fix in both places: the
+    prose says the spike reference window needs four readings, and
+    `app/services/anomaly.py` computes `max(2, window // 2)`, which is three at
+    the default window of seven. The graph records what the code does.
+
+11. **The ontology's device half is caller-supplied.** `build_graph()` defaults
+    to the sample dataset's five device ids; nothing reads a live device list,
+    because `/devices` is not wrapped as a tool (open question 2). *Lean:* have
+    `list_devices` return the ids and pass them to `build_graph`, which is one
+    line once the endpoint is wrapped.
+
+12. **The OWL axioms are documented, not enforced.** rdflib does not reason, so
+    the restrictions on `st:AnomalyMethod` and the `owl:hasValue` restrictions on
+    the sensor types are checked by SPARQL in the test suite rather than by a
+    reasoner. *Lean:* add `owlrl` and an expansion step if the graph grows past a
+    vocabulary. Two checks do not justify a second dependency at this size.

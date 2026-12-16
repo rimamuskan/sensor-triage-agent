@@ -2,12 +2,13 @@
 
 A small agent over my [IoT sensor data-quality platform](https://github.com/rimamuskan/iot-sensor-platform):
 it answers questions like "which devices are drifting and is the data trustworthy?"
-by calling three tools instead of guessing, and says plainly when it could not get
+by calling tools instead of guessing, and says plainly when it could not get
 the data.
 
 Built as interview prep for an Associate Agentic Application Developer role
-(LangGraph, MCP tool wrappers, RAG, golden-dataset evaluation), in four gated
-stages. **All four stages are done.**
+(LangGraph, MCP tool wrappers, RAG, OWL/RDF and SPARQL, golden-dataset
+evaluation), in four gated stages. **All four stages are done**, and a small
+ontology layer was added after them.
 
 ## Stage 1: the MCP tools
 
@@ -146,8 +147,8 @@ python -m scripts.rag_experiment          # re-runs the experiment and rewrites 
 
 Retrieval is the `retrieve_docs` node, and the index also has its own command
 line for poking at it directly. `DECISIONS.md` records where each kind of fact
-belongs (prompt, index, tool, state), why there is no ontology in this project,
-and what is still open.
+belongs (prompt, index, tool, state), why the ontology below is deliberately
+small, and what is still open.
 
 ## Stage 4: the golden dataset
 
@@ -184,6 +185,49 @@ come from the fake platform's fixtures. The documentation cases assert which
 document answered rather than the exact wording, because chunk boundaries move
 whenever the docs change.
 
+## Stage 5: a small ontology
+
+The four stages above answer questions about numbers. None of them can answer a
+question about the platform's own vocabulary: which anomaly methods run over
+the humidity metric, what the spike check's window is set to, which sensor type
+a device carries. That knowledge lived in two places, prose in `docs/` and
+constants in the platform's `config.py`, and neither is queryable.
+
+`sensor_triage/ontology/schema.ttl` models it as RDF: three sensor types, three
+metrics with their units and plausible ranges, the three anomaly methods as
+individuals in a class hierarchy, the parameters each method takes with its
+default, and which methods apply to which metric. `ONTOLOGY.md` has the
+vocabulary choice (SOSA for sensors and procedures, QUDT for units, SKOS for
+labels, OWL for the class axioms), the query text, and what each answer looks
+like on the real graph.
+
+Three queries, each one a question a person would actually ask:
+
+| Query | Answers | Where it lives |
+| --- | --- | --- |
+| methods for a metric | which methods run over `vibration`, and what each one assumes | documented and tested |
+| method parameters | what `spike` takes, and what each default is | the MCP tool `get_method_parameters` |
+| devices and sensor types | which sensor types a device carries | documented and tested |
+
+Only the second is a tool, and it is the one the REST API genuinely cannot
+answer: an anomaly row carries the method's name and its score, never the
+threshold behind it. It needs no key and no network, because it reads the graph.
+
+```bash
+python -m sensor_triage.ontology --metric vibration   # which methods apply
+python -m sensor_triage.ontology --method spike       # parameters and defaults
+python -m sensor_triage.ontology --devices DEV-001    # sensor types per device
+```
+
+rdflib is a 0.6 MB pure-Python wheel with no model download, and the MCP server
+imports it to serve that tool, so it sits in `requirements.txt` rather than an
+optional extra: an extra would leave the fourth tool silently unavailable to
+anyone who installed only the defaults.
+
+The graph is not a copy of the database. Readings, anomaly rows, jobs and
+quality scores stay in the platform and behind the REST tools; what the graph
+holds is the vocabulary, which is the part that was relational all along.
+
 ## How a call flows
 
 ```
@@ -202,6 +246,10 @@ sensor_triage/platform_client.py  API key, timeout, retries, error mapping
 IoT sensor platform (FastAPI), or sensor_triage/mcp_server.py for an MCP client
 ```
 
+The fourth MCP tool skips that stack. `get_method_parameters` reads the RDF graph
+in `sensor_triage/ontology/` and returns the same envelope, so a client sees no
+difference and the tool still works with the platform down.
+
 ## Quickstart
 
 ```bash
@@ -210,7 +258,7 @@ pip install -r requirements.txt -r requirements-rag.txt
 
 cp .env.example .env      # set SENSOR_API_KEY, and LLM_API_KEY for real answers
 
-python -m pytest          # 110 tests, no keys, no network, no model downloads
+python -m pytest          # 139 tests, no keys, no network, no model downloads
 ```
 
 Ask the agent something, against a stand-in platform:
@@ -285,7 +333,7 @@ or a bad argument.
 
 ## Tests
 
-`python -m pytest` runs 110 tests in about two seconds, with no API keys and no
+`python -m pytest` runs 139 tests in about two seconds, with no API keys and no
 network:
 
 - `tests/test_platform_client.py` covers success, retry-then-success, retry
@@ -309,6 +357,13 @@ network:
   hashing embedder and checks retrieval, k, rebuild behaviour and an empty build.
 - `tests/test_experiment.py` covers the scoring functions and the generated
   document, so the table cannot drift from the numbers.
+- `tests/test_ontology.py` runs the three SPARQL queries against the real graph
+  and asserts the exact rows: the methods for a metric, the parameters and
+  defaults for each method, the fifteen device and sensor-type rows. It also
+  checks that cutting one `rdfs:subClassOf` triple drops a method from query 1,
+  that the graph's defaults still match the numbers in
+  `docs/anomaly-methods.md`, and that the tool returns `validation_error` with
+  the valid method names when it is handed a method that does not exist.
 - `tests/test_golden.py` runs all 25 golden cases and checks the dataset itself:
   size, unique ids, the edge cases the spec named, and that no case asserts
   nothing.
@@ -355,8 +410,14 @@ sensor_triage/
   config.py           settings from the environment
   errors.py           typed errors with stable codes
   platform_client.py  auth, timeout, retries, error mapping
-  tools.py            the three tools as plain async functions
+  tools.py            the tools as plain async functions, one ontology-backed
   mcp_server.py       MCP server over stdio
+  ontology/
+    schema.ttl        the vocabulary as hand-written Turtle: types, metrics, methods
+    graph.py          parse the schema, add one individual per device
+    queries.py        the three SPARQL queries and the rows they return
+    vocab.py          namespaces, sensor-type map, the sample device ids
+    __main__.py       ask the graph a question from the command line
   agent/
     state.py          AgentState and Classification
     llm.py            the model protocol, and an OpenAI-compatible client
@@ -376,6 +437,7 @@ tests/
   test_chunking.py
   test_rag.py
   test_experiment.py
+  test_ontology.py    the graph, the three queries, and the tool built on one
   evals/
     golden.py         the case model, the checks, the runner
     stub_model.py     keyword routing stand-in, used by the golden runner
@@ -392,6 +454,7 @@ docs/
   platform-api.md     the eight endpoints and their status codes
   rag_experiment.md   the chunking experiment, generated from the run
 DECISIONS.md          prompt vs index vs tool, per kind of fact, plus open questions
+ONTOLOGY.md           the ontology: vocabulary choice, the three queries, limits
 scripts/rag_experiment.py  the experiment itself
 scripts/run_golden.py      the golden dataset, stand-in or live
 scripts/smoke_live.py      live check of the three tools
@@ -411,10 +474,14 @@ scripts/mcp_stdio_smoke.py MCP client launch and one tool call over stdio
 ## Where it could go next
 
 - Generate the numeric lines of the docs from the platform's `config.py` so the
-  index cannot quote a stale threshold (open question 1 in `DECISIONS.md`).
+  index cannot quote a stale threshold (open question 1 in `DECISIONS.md`), and
+  generate the ontology's defaults from the same place (open question 10).
+- Route the classifier to `get_method_parameters`, so the in-process agent can
+  answer a method-parameter question without a documentation round trip. It
+  needs a fifth intent, a field on `Classification` and new golden cases.
 - Add the platform's own README and docs to the corpus and re-run the chunking
   experiment at a size where hit@3 can discriminate.
 - Add a `list_devices` tool, so "which devices do you have?" stops being an
-  unanswerable question.
+  unanswerable question, and the ontology's device half can come from it.
 - Swap the default embedding model to the cheaper one that tied on quality, once
   a bigger corpus confirms the tie.
