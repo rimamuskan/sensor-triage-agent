@@ -1,18 +1,18 @@
 # RAG chunking experiment
 
-Run on 2026-12-16 by `python -m scripts.rag_experiment`.
+Run on 2026-12-17 by `python -m scripts.rag_experiment`.
 Every number below comes from that run; none is typed by hand.
 
 ## Corpus
 
 | Source | Approximate tokens |
 | --- | --- |
-| `README.md` | 3953 |
-| `anomaly-methods.md` | 676 |
+| `README.md` | 5541 |
+| `anomaly-methods.md` | 759 |
 | `data-quality.md` | 433 |
 | `platform-api.md` | 572 |
 | `sensor-types.md` | 481 |
-| **total** | **6115** |
+| **total** | **7786** |
 
 ## What was measured
 
@@ -28,10 +28,10 @@ Four configurations: 2 chunk sizes (300 and 800 tokens) crossed with 2 embedding
 
 | Model | Chunk tokens | Chunks | hit@1 | hit@3 | MRR | Build (s) | Mean query (ms) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `BAAI/bge-small-en-v1.5` | 300 | 28 | 0.90 | 1.00 | 0.950 | 5.30 | 9 |
-| `BAAI/bge-small-en-v1.5` | 800 | 10 | 0.80 | 1.00 | 0.900 | 2.30 | 8 |
-| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 28 | 0.90 | 1.00 | 0.950 | 1.41 | 4 |
-| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 10 | 0.80 | 1.00 | 0.900 | 0.44 | 4 |
+| `BAAI/bge-small-en-v1.5` | 300 | 31 | 0.90 | 1.00 | 0.950 | 8.38 | 12 |
+| `BAAI/bge-small-en-v1.5` | 800 | 12 | 0.80 | 1.00 | 0.883 | 3.98 | 12 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 31 | 0.90 | 1.00 | 0.950 | 2.28 | 7 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 12 | 0.70 | 1.00 | 0.833 | 0.82 | 7 |
 
 ## Rank of the first correct chunk, per question
 
@@ -40,35 +40,37 @@ Four configurations: 2 chunk sizes (300 and 800 tokens) crossed with 2 embedding
 | How is the z-score threshold used to flag an anomaly? | 1 | 1 | 1 | 1 |
 | What multiplier does the IQR check use for its fences? | 1 | 1 | 1 | 1 |
 | Why does the spike check use the median of the previous readings? | 1 | 1 | 1 | 1 |
-| What temperature range is plausible before a row is rejected? | 1 | 2 | 2 | 2 |
+| What temperature range is plausible before a row is rejected? | 1 | 3 | 2 | 2 |
 | Is vibration measured in a physical unit? | 1 | 1 | 1 | 1 |
 | How are the weights in the quality score set? | 1 | 1 | 1 | 1 |
 | When does the cleaner interpolate a missing value? | 1 | 1 | 1 | 1 |
 | Which endpoints does the platform expose? | 1 | 1 | 1 | 2 |
-| What status code comes back for a quality report on an unfinished job? | 2 | 2 | 1 | 1 |
+| What status code comes back for a quality report on an unfinished job? | 2 | 2 | 1 | 3 |
 | How do I run the tests and which Python versions does CI use? | 1 | 1 | 1 | 1 |
 
 ## What the numbers say
 
-- At 300-token chunks (28 chunks) hit@1 was 0.90 across 2 models, with MRR 0.950.
-- At 800-token chunks (10 chunks) hit@1 was 0.80 across 2 models, with MRR 0.900.
+- At 300-token chunks (31 chunks) hit@1 was 0.90 across 2 models, with MRR 0.950.
+- At 800-token chunks (12 chunks) hit@1 was 0.70 and 0.80 across 2 models, with MRR 0.833 to 0.883.
 
-Chunk size moved hit@1 more than the model did: 300-token chunks reached 0.90 against 0.80 at 800 tokens, while the two models matched each other at each size.
+Chunk size moved hit@1 by up to 0.10: 300-token chunks reached 0.90 at their best against 0.80 at 800 tokens. Across models, hit@1 at 800 tokens ran from 0.70 to 0.80.
 
-On speed, `sentence-transformers/all-MiniLM-L6-v2` built the index in 0.44s against 5.30s for `BAAI/bge-small-en-v1.5` (12.1x). Quality tied, so on this corpus the cheaper model is the better default, and that is worth revisiting only if a larger corpus separates them.
+On speed, `sentence-transformers/all-MiniLM-L6-v2` built the index in 0.82s against 8.38s for `BAAI/bge-small-en-v1.5` (10.2x).
+Quality did not tie at every size, so speed alone does not settle the default: at 800 tokens hit@1 ran from 0.70 to 0.80.
 
-hit@3 was 1.00 in every configuration. With a corpus of 6115 tokens, three chunks cover a large share of the whole corpus, so hit@3 cannot discriminate here. That is a property of the corpus size, not of the retrieval, and it is why hit@1 and MRR carry the conclusion.
+hit@3 was 1.00 in every configuration. With a corpus of 7786 tokens, three chunks cover a large share of the whole corpus, so hit@3 cannot discriminate here. That is a property of the corpus size, not of the retrieval, and it is why hit@1 and MRR carry the conclusion.
 
 Where the right document was not ranked first, this is what came first:
 
 | Question | Configuration | Rank of right doc | Document ranked first |
 | --- | --- | --- | --- |
-| What temperature range is plausible before a row is rejected? | `bge-small-en-v1.5` 800 | 2 | `data-quality.md` |
+| What temperature range is plausible before a row is rejected? | `bge-small-en-v1.5` 800 | 3 | `data-quality.md` |
 | What temperature range is plausible before a row is rejected? | `all-MiniLM-L6-v2` 300 | 2 | `data-quality.md` |
 | What temperature range is plausible before a row is rejected? | `all-MiniLM-L6-v2` 800 | 2 | `data-quality.md` |
 | Which endpoints does the platform expose? | `all-MiniLM-L6-v2` 800 | 2 | `README.md` |
 | What status code comes back for a quality report on an unfinished job? | `bge-small-en-v1.5` 300 | 2 | `data-quality.md` |
 | What status code comes back for a quality report on an unfinished job? | `bge-small-en-v1.5` 800 | 2 | `data-quality.md` |
+| What status code comes back for a quality report on an unfinished job? | `all-MiniLM-L6-v2` 800 | 3 | `README.md` |
 
 ## Caveats
 

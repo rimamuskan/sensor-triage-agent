@@ -108,7 +108,7 @@ sensor types, anomaly methods, data quality and the API.
 
 Chroma is a vector database that runs in-process: it stores chunks, their
 vectors and their metadata, and does nearest-neighbour search over them. You do
-not need a server, and the whole index here is 28 chunks. The embedding model
+not need a server, and the whole index here is 31 chunks. The embedding model
 turns text into a vector; retrieval ranks chunks by cosine similarity to the
 question's vector.
 
@@ -119,21 +119,21 @@ two retrievals, and a weaker embedding model puts the right document lower in
 the list. A hit here means the document that should answer the question appears
 in the top k, which is a property you can count.
 
-The run recorded in `docs/rag_experiment.md` (2026-12-16, five documents, 6,115
+The run recorded in `docs/rag_experiment.md` (2026-12-17, five documents, 7,786
 tokens, ten questions):
 
 | Model | Chunk tokens | Chunks | hit@1 | hit@3 | MRR |
 | --- | --- | --- | --- | --- | --- |
-| `BAAI/bge-small-en-v1.5` | 300 | 28 | 0.90 | 1.00 | 0.950 |
-| `BAAI/bge-small-en-v1.5` | 800 | 10 | 0.80 | 1.00 | 0.900 |
-| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 28 | 0.90 | 1.00 | 0.950 |
-| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 10 | 0.80 | 1.00 | 0.900 |
+| `BAAI/bge-small-en-v1.5` | 300 | 31 | 0.90 | 1.00 | 0.950 |
+| `BAAI/bge-small-en-v1.5` | 800 | 12 | 0.80 | 1.00 | 0.883 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 31 | 0.90 | 1.00 | 0.950 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 12 | 0.70 | 1.00 | 0.833 |
 
 Read that honestly: 300-token chunks beat 800 on hit@1 for both models, the two
-models tied on every quality metric, and hit@3 hit 1.00 everywhere, which means
-hit@3 proves nothing at this corpus size. Ten questions is also a small sample.
-The full write-up records which document came first on each miss, and the
-caveats are in the file rather than in a footnote.
+models tied at 300 tokens and `bge-small-en-v1.5` led at 800, and hit@3 hit 1.00
+everywhere, which means hit@3 proves nothing at this corpus size. Ten questions
+is also a small sample. The full write-up records which document came first on
+each miss, and the caveats are in the file rather than in a footnote.
 
 Embeddings run through fastembed, which uses ONNX rather than torch, so a model
 is about 100 MB instead of a gigabyte of PyTorch. Tests use a dependency-free
@@ -258,7 +258,7 @@ pip install -r requirements.txt -r requirements-rag.txt
 
 cp .env.example .env      # set SENSOR_API_KEY, and LLM_API_KEY for real answers
 
-python -m pytest          # 139 tests, no keys, no network, no model downloads
+python -m pytest          # 140 tests, no keys, no network, no model downloads
 ```
 
 Ask the agent something, against a stand-in platform:
@@ -333,7 +333,7 @@ or a bad argument.
 
 ## Tests
 
-`python -m pytest` runs 139 tests in about two seconds, with no API keys and no
+`python -m pytest` runs 140 tests in about two seconds, with no API keys and no
 network:
 
 - `tests/test_platform_client.py` covers success, retry-then-success, retry

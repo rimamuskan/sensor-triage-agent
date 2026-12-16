@@ -329,7 +329,7 @@ st:minPriorReadings
     st:parameterKey "min_prior_readings" ;
     st:defaultValue "3"^^xsd:integer ;
     st:parameterUnit "readings"@en ;
-    skos:definition "How many previous readings must exist before the reference median counts. Computed as max(2, spike_window // 2) in app/services/anomaly.py, so it follows the window and is not separately configurable. docs/anomaly-methods.md says four; the code produces three at the default window of seven, and this graph follows the code."@en .
+    skos:definition "How many previous readings must exist before the reference median counts. Computed as max(2, spike_window // 2) in app/services/anomaly.py, so it follows the window and is not separately configurable: 3 at the default window of 7. docs/anomaly-methods.md states the same formula and the same 3."@en .
 
 st:spikeStdThreshold
     a owl:NamedIndividual, st:MethodParameter ;

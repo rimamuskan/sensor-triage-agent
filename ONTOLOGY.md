@@ -231,13 +231,14 @@ Every default in the graph was read from the platform's `app/config.py` on
 10 readings), so a test compares the two: change the graph without changing the
 prose, or the other way round, and the build fails.
 
-One disagreement came out of that comparison. The prose says the spike check
-needs "min 4 available" readings in its reference window; the code computes
-`min_periods = max(2, window // 2)`, which is 3 at the default window of 7. The
-graph records what the code does (3), the test records that the prose says 4,
-and `docs/anomaly-methods.md` was left alone: it is in the retrieval corpus, and
-editing it would move the recorded chunking experiment for an unrelated reason.
-Worth fixing in both places, deliberately, not silently in one.
+One disagreement came out of that comparison, and it is now closed. The prose
+used to say the spike check needs "min 4 available" readings in its reference
+window, while the code computes `min_periods = max(2, window // 2)`, which is 3
+at the default window of 7. `docs/anomaly-methods.md` now states that formula
+and the 3 it produces, the graph records the same number, and the test checks
+the formula, the number and the graph value together. Editing that document
+changes the retrieval corpus, so the chunking experiment in
+`docs/rag_experiment.md` was re-run in the same change.
 
 ## What it deliberately does not model
 

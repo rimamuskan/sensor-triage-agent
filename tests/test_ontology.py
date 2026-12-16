@@ -269,10 +269,13 @@ def test_the_graph_defaults_match_the_numbers_in_the_methods_doc(
     assert "previous 7 readings" in text and spike["spike_window"] == 7
     assert "fewer than ten readings" in text and spike["min_readings"] == 10
 
-    # The one place the prose and the code disagree: the doc says the reference
-    # window needs four readings, app/services/anomaly.py computes
-    # max(2, window // 2) = 3 at the default window. The graph follows the code.
-    assert "(min 4 available)" in text
+    # The minimum is derived rather than configured: app/services/anomaly.py
+    # computes max(2, window // 2), which is 3 at the default window of 7. The
+    # doc states the formula as well as the number, so a window change cannot
+    # leave a stale value in the prose without failing here.
+    assert "max(2, window // 2)" in text
+    assert f"(min {spike['min_prior_readings']} available)" in text
+    assert spike["min_prior_readings"] == max(2, spike["spike_window"] // 2)
     assert spike["min_prior_readings"] == 3
 
 

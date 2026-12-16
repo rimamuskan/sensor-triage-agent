@@ -112,3 +112,39 @@ def test_render_markdown_says_nothing_about_misses_when_there_are_none() -> None
 def test_questions_carry_their_expected_sources() -> None:
     question = Question("how is IQR used?", ("anomaly-methods.md",))
     assert question.expected_sources == ("anomaly-methods.md",)
+
+
+def test_render_markdown_reports_a_model_gap_instead_of_claiming_a_tie() -> None:
+    """The summary is read from the results, so it cannot contradict the table."""
+    apart = [
+        ConfigResult(
+            model="fake/model-a",
+            chunk_tokens=300,
+            chunks=5,
+            hit_at_1=0.9,
+            hit_at_3=1.0,
+            mrr=0.95,
+            build_seconds=1.0,
+            query_ms=5.0,
+            ranks=(1, 1),
+            top1=("doc-one.md", "doc-two.md"),
+        ),
+        ConfigResult(
+            model="fake/model-b",
+            chunk_tokens=300,
+            chunks=5,
+            hit_at_1=0.5,
+            hit_at_3=1.0,
+            mrr=0.7,
+            build_seconds=0.5,
+            query_ms=4.0,
+            ranks=(1, 2),
+            top1=("doc-one.md", "doc-one.md"),
+        ),
+    ]
+
+    document = render_markdown(apart, [("doc-one.md", 100)], TWO_QUESTIONS)
+
+    assert "matched each other at each size" not in document
+    assert "Quality tied" not in document
+    assert "ran from 0.50 to 0.90" in document

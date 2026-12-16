@@ -143,10 +143,12 @@ step rather than a claim.
     compares the graph with the prose, so those two cannot drift silently, but
     neither is generated from the config, which is the only one that runs.
     *Lean:* generate both from `config.py`, the same fix open question 1 wants.
-    The comparison already surfaced one disagreement to fix in both places: the
-    prose says the spike reference window needs four readings, and
-    `app/services/anomaly.py` computes `max(2, window // 2)`, which is three at
-    the default window of seven. The graph records what the code does.
+    The comparison surfaced one disagreement, now closed: the prose said the
+    spike reference window needs four readings, and `app/services/anomaly.py`
+    computes `max(2, window // 2)`, which is three at the default window of
+    seven. The prose now states the formula as well as the number, so the graph,
+    the code and the docs agree, and the chunking experiment was re-run because
+    the corpus changed.
 
 11. **The ontology's device half is caller-supplied.** `build_graph()` defaults
     to the sample dataset's five device ids; nothing reads a live device list,

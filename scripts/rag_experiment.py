@@ -188,6 +188,24 @@ def render_markdown(
     by_size: dict[int, list[ConfigResult]] = {}
     for result in results:
         by_size.setdefault(result.chunk_tokens, []).append(result)
+
+    def hit_range(size: int) -> tuple[float, float]:
+        """The lowest and highest hit@1 the models reached at one chunk size."""
+        scores = [result.hit_at_1 for result in by_size[size]]
+        return min(scores), max(scores)
+
+    def widest_size() -> int:
+        """The chunk size where the models disagreed most on hit@1."""
+        return max(by_size, key=lambda size: hit_range(size)[1] - hit_range(size)[0])
+
+    # Only a size that ran more than one model says anything about the models.
+    comparable = [
+        group for group in by_size.values() if len({result.model for result in group}) > 1
+    ]
+    quality_tied = all(
+        len({(result.hit_at_1, result.mrr) for result in group}) == 1 for group in comparable
+    )
+
     for size in sorted(by_size):
         group = by_size[size]
         scores = sorted({f"{result.hit_at_1:.2f}" for result in group})
@@ -209,10 +227,16 @@ def render_markdown(
         small_best = max(result.hit_at_1 for result in by_size[small])
         large_best = max(result.hit_at_1 for result in by_size[large])
         if small_best != large_best:
+            # Both effects are read from the results. The corpus grows as the
+            # docs grow, and the models do not always tie, so a fixed sentence
+            # about which factor mattered more would go stale here.
+            spread_size = widest_size()
+            low, high = hit_range(spread_size)
             lines.append(
-                f"Chunk size moved hit@1 more than the model did: {small}-token chunks reached "
-                f"{small_best:.2f} against {large_best:.2f} at {large} tokens, while the two "
-                "models matched each other at each size."
+                f"Chunk size moved hit@1 by up to {abs(small_best - large_best):.2f}: "
+                f"{small}-token chunks reached {small_best:.2f} at their best against "
+                f"{large_best:.2f} at {large} tokens. Across models, hit@1 at {spread_size} "
+                f"tokens ran from {low:.2f} to {high:.2f}."
             )
         else:
             lines.append(
@@ -227,10 +251,20 @@ def render_markdown(
         ratio = slowest.build_seconds / fastest.build_seconds if fastest.build_seconds else 0.0
         lines.append(
             f"On speed, `{fastest.model}` built the index in {fastest.build_seconds:.2f}s "
-            f"against {slowest.build_seconds:.2f}s for `{slowest.model}` "
-            f"({ratio:.1f}x). Quality tied, so on this corpus the cheaper model is the better "
-            "default, and that is worth revisiting only if a larger corpus separates them."
+            f"against {slowest.build_seconds:.2f}s for `{slowest.model}` ({ratio:.1f}x)."
         )
+        if comparable and quality_tied:
+            lines.append(
+                "Quality tied, so on this corpus the cheaper model is the better default, and "
+                "that is worth revisiting only if a larger corpus separates them."
+            )
+        elif comparable:
+            spread_size = widest_size()
+            low, high = hit_range(spread_size)
+            lines.append(
+                f"Quality did not tie at every size, so speed alone does not settle the "
+                f"default: at {spread_size} tokens hit@1 ran from {low:.2f} to {high:.2f}."
+            )
         lines.append("")
     saturated = [result for result in results if result.hit_at_3 == 1.0]
     if saturated:
