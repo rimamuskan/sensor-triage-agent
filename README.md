@@ -148,6 +148,10 @@ through `scripts/smoke_live.py`:
 | `get_device_stats("DEV-001")` | `ok`, 1,000 readings, temperature mean 31.89491, max 112.78, p95 40.5666 |
 | `get_device_stats("DEV-404")` | `ok: false`, `not_found`, the platform's own message kept |
 
+And the server itself, launched over stdio by a real MCP client
+(`scripts/mcp_stdio_smoke.py`): 3 tools listed, `get_device_stats` returned
+1,000 readings, an unknown device came back as `not_found` with `is_error: false`.
+
 ## Layout
 
 ```
@@ -162,7 +166,8 @@ tests/
   conftest.py         fixtures: fake platform, counting transport, fake clock
   test_platform_client.py
   test_tools.py
-scripts/smoke_live.py live check against a running platform
+scripts/smoke_live.py     live check against a running platform
+scripts/mcp_stdio_smoke.py MCP client launch, tool listing and one tool call over stdio
 .github/workflows/ci.yml
 ```
 
