@@ -56,15 +56,22 @@ def split_sentences(text: str) -> list[str]:
 
 
 def _split_long_sentence(sentence: str, max_tokens: int) -> list[str]:
-    """Hard-split a single sentence that is longer than a whole chunk."""
-    words = sentence.split()
+    """Hard-split a single sentence that is longer than a whole chunk.
+
+    Each piece is checked before the next word is added, so a piece never
+    crosses the budget. One exception cannot be avoided: a single
+    whitespace-delimited word longer than ``max_tokens`` has no split point and
+    is emitted on its own.
+    """
     pieces: list[str] = []
     current: list[str] = []
-    for word in words:
-        current.append(word)
-        if count_tokens(" ".join(current)) >= max_tokens:
+    for word in sentence.split():
+        candidate = current + [word]
+        if current and count_tokens(" ".join(candidate)) > max_tokens:
             pieces.append(" ".join(current))
-            current = []
+            current = [word]
+        else:
+            current = candidate
     if current:
         pieces.append(" ".join(current))
     return pieces

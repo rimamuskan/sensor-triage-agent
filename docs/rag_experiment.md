@@ -7,12 +7,12 @@ Every number below comes from that run; none is typed by hand.
 
 | Source | Approximate tokens |
 | --- | --- |
-| `README.md` | 3035 |
+| `README.md` | 3953 |
 | `anomaly-methods.md` | 676 |
 | `data-quality.md` | 433 |
 | `platform-api.md` | 572 |
 | `sensor-types.md` | 481 |
-| **total** | **5197** |
+| **total** | **6115** |
 
 ## What was measured
 
@@ -28,10 +28,10 @@ Four configurations: 2 chunk sizes (300 and 800 tokens) crossed with 2 embedding
 
 | Model | Chunk tokens | Chunks | hit@1 | hit@3 | MRR | Build (s) | Mean query (ms) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `BAAI/bge-small-en-v1.5` | 300 | 23 | 0.90 | 1.00 | 0.950 | 4.51 | 8 |
-| `BAAI/bge-small-en-v1.5` | 800 | 9 | 0.80 | 1.00 | 0.900 | 2.15 | 8 |
-| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 23 | 0.90 | 1.00 | 0.950 | 1.20 | 5 |
-| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 9 | 0.80 | 1.00 | 0.900 | 0.41 | 4 |
+| `BAAI/bge-small-en-v1.5` | 300 | 28 | 0.90 | 1.00 | 0.950 | 5.30 | 9 |
+| `BAAI/bge-small-en-v1.5` | 800 | 10 | 0.80 | 1.00 | 0.900 | 2.30 | 8 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 28 | 0.90 | 1.00 | 0.950 | 1.41 | 4 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 10 | 0.80 | 1.00 | 0.900 | 0.44 | 4 |
 
 ## Rank of the first correct chunk, per question
 
@@ -50,14 +50,14 @@ Four configurations: 2 chunk sizes (300 and 800 tokens) crossed with 2 embedding
 
 ## What the numbers say
 
-- At 300-token chunks (23 chunks) hit@1 was 0.90 across 2 models, with MRR 0.950.
-- At 800-token chunks (9 chunks) hit@1 was 0.80 across 2 models, with MRR 0.900.
+- At 300-token chunks (28 chunks) hit@1 was 0.90 across 2 models, with MRR 0.950.
+- At 800-token chunks (10 chunks) hit@1 was 0.80 across 2 models, with MRR 0.900.
 
 Chunk size moved hit@1 more than the model did: 300-token chunks reached 0.90 against 0.80 at 800 tokens, while the two models matched each other at each size.
 
-On speed, `sentence-transformers/all-MiniLM-L6-v2` built the index in 0.41s against 4.51s for `BAAI/bge-small-en-v1.5` (11.0x). Quality tied, so on this corpus the cheaper model is the better default, and that is worth revisiting only if a larger corpus separates them.
+On speed, `sentence-transformers/all-MiniLM-L6-v2` built the index in 0.44s against 5.30s for `BAAI/bge-small-en-v1.5` (12.1x). Quality tied, so on this corpus the cheaper model is the better default, and that is worth revisiting only if a larger corpus separates them.
 
-hit@3 was 1.00 in every configuration. With a corpus of 5197 tokens, three chunks cover a large share of the whole corpus, so hit@3 cannot discriminate here. That is a property of the corpus size, not of the retrieval, and it is why hit@1 and MRR carry the conclusion.
+hit@3 was 1.00 in every configuration. With a corpus of 6115 tokens, three chunks cover a large share of the whole corpus, so hit@3 cannot discriminate here. That is a property of the corpus size, not of the retrieval, and it is why hit@1 and MRR carry the conclusion.
 
 Where the right document was not ranked first, this is what came first:
 

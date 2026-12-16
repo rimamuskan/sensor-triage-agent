@@ -97,7 +97,7 @@ sensor types, anomaly methods, data quality and the API.
 
 Chroma is a vector database that runs in-process: it stores chunks, their
 vectors and their metadata, and does nearest-neighbour search over them. You do
-not need a server, and the whole index here is 23 chunks. The embedding model
+not need a server, and the whole index here is 28 chunks. The embedding model
 turns text into a vector; retrieval ranks chunks by cosine similarity to the
 question's vector.
 
@@ -108,15 +108,15 @@ two retrievals, and a weaker embedding model puts the right document lower in
 the list. A hit here means the document that should answer the question appears
 in the top k, which is a property you can count.
 
-The run recorded in `docs/rag_experiment.md` (2026-12-16, five documents, 5,197
+The run recorded in `docs/rag_experiment.md` (2026-12-16, five documents, 6,115
 tokens, ten questions):
 
 | Model | Chunk tokens | Chunks | hit@1 | hit@3 | MRR |
 | --- | --- | --- | --- | --- | --- |
-| `BAAI/bge-small-en-v1.5` | 300 | 23 | 0.90 | 1.00 | 0.950 |
-| `BAAI/bge-small-en-v1.5` | 800 | 9 | 0.80 | 1.00 | 0.900 |
-| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 23 | 0.90 | 1.00 | 0.950 |
-| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 9 | 0.80 | 1.00 | 0.900 |
+| `BAAI/bge-small-en-v1.5` | 300 | 28 | 0.90 | 1.00 | 0.950 |
+| `BAAI/bge-small-en-v1.5` | 800 | 10 | 0.80 | 1.00 | 0.900 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 28 | 0.90 | 1.00 | 0.950 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 10 | 0.80 | 1.00 | 0.900 |
 
 Read that honestly: 300-token chunks beat 800 on hit@1 for both models, the two
 models tied on every quality metric, and hit@3 hit 1.00 everywhere, which means

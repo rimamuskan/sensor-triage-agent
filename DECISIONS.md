@@ -73,7 +73,7 @@ instead of a bigger index.
    numbers are not what a provider would bill. *Lean:* use the model's own
    tokenizer for the experiment, keep the cheap counter for tests.
 
-5. **The corpus is too small to test retrieval properly.** 5,197 tokens and five
+5. **The corpus is too small to test retrieval properly.** 6,115 tokens and five
    documents means hit@3 saturates at 1.00 in every configuration, as
    `docs/rag_experiment.md` records. The experiment can only discriminate on
    hit@1 and MRR. *Lean:* add the platform's own README and docs to the corpus
@@ -85,8 +85,9 @@ instead of a bigger index.
 
 7. **Default embedding model.** The two models tied on every quality metric in
    the recorded run, and `all-MiniLM-L6-v2` built the index faster in both
-   configurations (0.41s against 2.15s at 800 tokens, 1.20s against 4.51s at
-   300). The default is still `bge-small-en-v1.5`. *Lean:* switch the default to
+   configurations, roughly 0.4s against 2.3s at 800 tokens and 1.4s against 5.3s
+   at 300 (exact numbers in `docs/rag_experiment.md`). The default is still
+   `bge-small-en-v1.5`. *Lean:* switch the default to
    MiniLM on the evidence available, and revisit when the corpus grows.
 
 8. **Answers carry no citations.** Retrieval returns source and chunk index, but
