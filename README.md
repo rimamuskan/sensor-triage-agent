@@ -7,7 +7,7 @@ the data.
 
 Built as interview prep for an Associate Agentic Application Developer role
 (LangGraph, MCP tool wrappers, RAG, golden-dataset evaluation), in four gated
-stages. **Stages 1 and 2 are done. Stages 3 and 4 are next.**
+stages. **Stages 1, 2 and 3 are done. Stage 4 is next.**
 
 ## Stage 1: the MCP tools
 
@@ -88,6 +88,58 @@ OpenAI-shaped `/chat/completions` endpoint, so OpenAI, Groq, OpenRouter, Ollama
 or vLLM is an environment variable. Tests pass a stub with the same two methods,
 so the whole graph is tested with no key and no network.
 
+## Stage 3: retrieval over the docs
+
+`list_anomalies` answers "what is happening"; it cannot answer "how is the
+z-score threshold used". That is a documentation question, so the project has a
+small retrieval index over its own writing: the README plus four documents on
+sensor types, anomaly methods, data quality and the API.
+
+Chroma is a vector database that runs in-process: it stores chunks, their
+vectors and their metadata, and does nearest-neighbour search over them. You do
+not need a server, and the whole index here is 23 chunks. The embedding model
+turns text into a vector; retrieval ranks chunks by cosine similarity to the
+question's vector.
+
+The point of the hit-rate experiment is that neither chunk size nor model can be
+argued about, only measured: a chunk that is too large buries the answering
+sentence among unrelated ones, a chunk that is too small splits an answer across
+two retrievals, and a weaker embedding model puts the right document lower in
+the list. A hit here means the document that should answer the question appears
+in the top k, which is a property you can count.
+
+The run recorded in `docs/rag_experiment.md` (2026-12-16, five documents, 5,197
+tokens, ten questions):
+
+| Model | Chunk tokens | Chunks | hit@1 | hit@3 | MRR |
+| --- | --- | --- | --- | --- | --- |
+| `BAAI/bge-small-en-v1.5` | 300 | 23 | 0.90 | 1.00 | 0.950 |
+| `BAAI/bge-small-en-v1.5` | 800 | 9 | 0.80 | 1.00 | 0.900 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 300 | 23 | 0.90 | 1.00 | 0.950 |
+| `sentence-transformers/all-MiniLM-L6-v2` | 800 | 9 | 0.80 | 1.00 | 0.900 |
+
+Read that honestly: 300-token chunks beat 800 on hit@1 for both models, the two
+models tied on every quality metric, and hit@3 hit 1.00 everywhere, which means
+hit@3 proves nothing at this corpus size. Ten questions is also a small sample.
+The full write-up records which document came first on each miss, and the
+caveats are in the file rather than in a footnote.
+
+Embeddings run through fastembed, which uses ONNX rather than torch, so a model
+is about 100 MB instead of a gigabyte of PyTorch. Tests use a dependency-free
+hashing embedder, so CI never downloads a model.
+
+```bash
+pip install -r requirements.txt -r requirements-rag.txt
+python -m sensor_triage.rag "why does the spike check use the previous window?" --rebuild
+python -m scripts.rag_experiment          # re-runs the experiment and rewrites the doc
+```
+
+**Retrieval is not wired into the graph yet.** The spec capped the graph at three
+nodes, so the index is standalone with its own command line. `DECISIONS.md`
+records that as the first open question, along with where each kind of fact
+belongs (prompt, index, tool, state) and why there is no ontology in this
+project.
+
 ## How a call flows
 
 ```
@@ -110,11 +162,11 @@ IoT sensor platform (FastAPI), or sensor_triage/mcp_server.py for an MCP client
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt -r requirements-rag.txt
 
 cp .env.example .env      # set SENSOR_API_KEY, and LLM_API_KEY for real answers
 
-python -m pytest          # 43 tests, no keys, no network
+python -m pytest          # 69 tests, no keys, no network, no model downloads
 ```
 
 Ask the agent something, against a stand-in platform:
@@ -189,7 +241,7 @@ or a bad argument.
 
 ## Tests
 
-`python -m pytest` runs 43 tests in about a second, with no API keys and no
+`python -m pytest` runs 69 tests in about a second, with no API keys and no
 network:
 
 - `tests/test_platform_client.py` covers success, retry-then-success, retry
@@ -206,6 +258,13 @@ network:
 - `tests/test_llm.py` checks the provider client against a mock transport: the
   request body, the JSON-mode classification, the summary prompt, and typed
   errors for a 429, junk output and a missing key.
+- `tests/test_chunking.py` covers the chunker: the token budget is respected,
+  no sentence is lost, neighbouring chunks overlap, an oversized sentence is
+  split rather than dropped, and chunking is deterministic.
+- `tests/test_rag.py` builds a real Chroma index over the real docs with the
+  hashing embedder and checks retrieval, k, rebuild behaviour and an empty build.
+- `tests/test_experiment.py` covers the scoring functions and the generated
+  document, so the table cannot drift from the numbers.
 - `tests/fake_platform.py` is a FastAPI stand-in with the same endpoints and
   response shapes, plus an API-key check and fault injection. `tests/stubs.py`
   holds the stub model. A counting transport and a fake clock make retries
@@ -265,6 +324,23 @@ tests/
   test_tools.py
   test_agent.py
   test_llm.py
+  test_chunking.py
+  test_rag.py
+  test_experiment.py
+  rag/
+    chunking.py       sentence packing, token budget, overlap
+    embeddings.py     fastembed models, and a hashing embedder for tests
+    store.py          the Chroma collection and retrieval
+    evaluate.py       hit@k and MRR, as pure functions
+    __main__.py       ask the docs a question
+docs/
+  sensor-types.md     metrics, units, ranges, the log format
+  anomaly-methods.md  IQR, z-score, spike, and what they miss
+  data-quality.md     validation, cleaning, the quality score
+  platform-api.md     the eight endpoints and their status codes
+  rag_experiment.md   the chunking experiment, generated from the run
+DECISIONS.md          prompt vs index vs tool, per kind of fact, plus open questions
+scripts/rag_experiment.py  the experiment itself
 scripts/smoke_live.py      live check of the three tools
 scripts/mcp_stdio_smoke.py MCP client launch and one tool call over stdio
 .github/workflows/ci.yml
@@ -281,7 +357,6 @@ scripts/mcp_stdio_smoke.py MCP client launch and one tool call over stdio
 
 ## Next
 
-- **Stage 3** mini RAG: Chroma over this README and four short docs, a chunking
-  experiment (300 vs 800 tokens, two embedding models, hit rate on 10 questions),
-  plus `DECISIONS.md` on prompt vs RAG index vs REST tool.
-- **Stage 4** golden dataset of 20 to 30 cases and a CI job that fails on regression.
+- **Stage 4** a golden dataset of 20 to 30 cases (question, expected tool,
+  expected argument keys, expected answer keywords, including unknown device,
+  tool failure and ambiguous question) and a CI job that fails on regression.

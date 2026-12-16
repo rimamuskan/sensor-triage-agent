@@ -1,0 +1,8 @@
+# Stage 3 retrieval. Heavier than the base install: Chroma pulls onnxruntime in,
+# and fastembed ships ONNX models rather than torch, so each model is about 90 to
+# 130 MB instead of a gigabyte of PyTorch.
+#
+# CI installs this too, but the tests use the dependency-free hashing embedder,
+# so no model is ever downloaded there.
+chromadb==1.5.9
+fastembed==0.9.1

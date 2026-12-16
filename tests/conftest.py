@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 import httpx
 import pytest
@@ -104,3 +105,9 @@ def connection_error_transport() -> httpx.MockTransport:
         raise httpx.ConnectError("connection refused", request=request)
 
     return httpx.MockTransport(handler)
+
+
+@pytest.fixture
+def project_root() -> Path:
+    """The repository root, so tests can read the real corpus."""
+    return Path(__file__).resolve().parent.parent
