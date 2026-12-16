@@ -223,12 +223,24 @@ async def test_unanswerable_question_never_calls_a_tool(make_client: MakeClient)
     assert state.answer == CLARIFY_MESSAGE
 
 
-async def test_graph_has_exactly_three_nodes(make_client: MakeClient) -> None:
+async def test_graph_has_exactly_four_nodes(make_client: MakeClient) -> None:
+    """classify, call_tool, retrieve_docs, write_summary, and nothing else."""
     client, _ = make_client()
     compiled = build_graph(AgentDeps(llm=StubLLM(), client=client))
     names = set(compiled.get_graph().nodes)
-    assert {"classify_question", "call_tool", "write_summary"} <= names
-    assert names - {"__start__", "__end__", "classify_question", "call_tool", "write_summary"} == set()
+    expected = {
+        "classify_question",
+        "call_tool",
+        "retrieve_docs",
+        "write_summary",
+    }
+    assert expected <= names
+    assert names - {"__start__", "__end__"} - expected == set()
+
+
+def test_route_after_classify_sends_docs_to_retrieval() -> None:
+    state = AgentState(question="how does IQR work?", status="needs_docs")
+    assert route_after_classify(state) == "retrieve_docs"
 
 
 # --- a failing model must not become a traceback ------------------------
@@ -263,3 +275,207 @@ async def test_model_failure_at_summary_returns_the_raw_data(
     assert state.status == "escalated"
     assert "could not write a summary" in state.answer
     assert '"total": 2' in state.answer, "the real data still reaches the user"
+
+
+# --- documentation questions -------------------------------------------
+
+
+def docs_hit(source: str = "anomaly-methods.md") -> object:
+    from sensor_triage.rag.store import Hit
+
+    return Hit(source=source, chunk_index=0, text="The z-score flags |z| > 3.0.", score=0.8)
+
+
+def test_tool_call_for_docs_returns_no_tool() -> None:
+    assert tool_call_for(Classification(intent="docs")) == (None, {})
+
+
+async def test_docs_question_skips_the_tool(make_client: MakeClient) -> None:
+    from tests.stubs import StubRetriever
+
+    client, counter = make_client()
+    stub = StubLLM(Classification(intent="docs"))
+    retriever = StubRetriever([docs_hit()])
+
+    state = await run_agent(
+        "how is the z-score threshold used?",
+        deps=AgentDeps(llm=stub, client=client, retriever=retriever),
+    )
+
+    assert counter.calls == 0, "a documentation question must not call the platform"
+    assert state.tool_name is None
+    assert state.status == "answered"
+    assert retriever.queries == [("how is the z-score threshold used?", 3)]
+
+
+async def test_docs_answer_is_written_from_the_retrieved_passages(
+    make_client: MakeClient,
+) -> None:
+    from tests.stubs import StubRetriever
+
+    client, _ = make_client()
+    stub = StubLLM(Classification(intent="docs"), docs_answer="It flags |z| > 3.0.")
+    retriever = StubRetriever([docs_hit("anomaly-methods.md"), docs_hit("sensor-types.md")])
+
+    state = await run_agent(
+        "how is the z-score threshold used?",
+        deps=AgentDeps(llm=stub, client=client, retriever=retriever),
+    )
+
+    assert state.answer == "It flags |z| > 3.0."
+    question, passages = stub.docs_calls[0]
+    assert [source for source, _text in passages] == ["anomaly-methods.md", "sensor-types.md"]
+
+
+async def test_docs_question_without_an_index_escalates(make_client: MakeClient) -> None:
+    from sensor_triage.agent.nodes import NO_INDEX_MESSAGE
+
+    client, _ = make_client()
+    stub = StubLLM(Classification(intent="docs"))
+
+    state = await run_agent(
+        "how is the z-score threshold used?",
+        deps=AgentDeps(llm=stub, client=client, retriever=None),
+    )
+
+    assert state.status == "escalated"
+    assert state.answer == NO_INDEX_MESSAGE
+    assert stub.docs_calls == []
+
+
+async def test_docs_question_with_no_passage_escalates(make_client: MakeClient) -> None:
+    from sensor_triage.agent.nodes import NO_PASSAGE_MESSAGE
+    from tests.stubs import StubRetriever
+
+    client, _ = make_client()
+    stub = StubLLM(Classification(intent="docs"))
+
+    state = await run_agent(
+        "what is the airspeed of a swallow?",
+        deps=AgentDeps(llm=stub, client=client, retriever=StubRetriever([])),
+    )
+
+    assert state.status == "escalated"
+    assert state.answer == NO_PASSAGE_MESSAGE
+    assert stub.docs_calls == []
+
+
+async def test_retrieval_failure_escalates_instead_of_crashing(
+    make_client: MakeClient,
+) -> None:
+    from tests.stubs import StubRetriever
+
+    client, _ = make_client()
+    stub = StubLLM(Classification(intent="docs"))
+
+    state = await run_agent(
+        "how is the z-score threshold used?",
+        deps=AgentDeps(
+            llm=stub, client=client, retriever=StubRetriever(error=RuntimeError("index gone"))
+        ),
+    )
+
+    assert state.status == "escalated"
+    assert "documentation search failed" in state.answer
+    assert "RuntimeError" in state.answer
+
+
+async def test_docs_answer_model_failure_escalates(make_client: MakeClient) -> None:
+    from sensor_triage.errors import LLMError
+    from tests.stubs import StubRetriever
+
+    client, _ = make_client()
+    stub = StubLLM(Classification(intent="docs"), docs_error=LLMError("provider down"))
+
+    state = await run_agent(
+        "how is the z-score threshold used?",
+        deps=AgentDeps(llm=stub, client=client, retriever=StubRetriever([docs_hit()])),
+    )
+
+    assert state.status == "escalated"
+    assert "anomaly-methods.md" in state.answer
+    assert "could not write an answer" in state.answer
+
+
+async def test_docs_question_against_the_real_index(
+    make_client: MakeClient, project_root
+) -> None:
+    """The wiring works with the real Chroma index and the real docs."""
+    from pathlib import Path
+
+    from sensor_triage.rag.embeddings import HashingEmbedder
+    from sensor_triage.rag.store import RagIndex, build_from_project
+
+    index = RagIndex.ephemeral(HashingEmbedder(), name="agent_docs")
+    build_from_project(Path(project_root), HashingEmbedder(), index=index, max_tokens=300)
+    client, counter = make_client()
+    stub = StubLLM(Classification(intent="docs"), docs_answer="From anomaly-methods.md: ...")
+
+    state = await run_agent(
+        "why does the spike check use the previous window?",
+        deps=AgentDeps(llm=stub, client=client, retriever=index),
+    )
+
+    assert counter.calls == 0
+    assert state.status == "answered"
+    _question, passages = stub.docs_calls[0]
+    assert "anomaly-methods.md" in [source for source, _text in passages]
+
+
+# --- the retrieve_docs node on its own ---------------------------------
+
+
+async def test_retrieve_docs_returns_typed_passages(make_client: MakeClient) -> None:
+    """The node's contract: a DocsQuery in, a DocsResult worth of state out."""
+    from sensor_triage.agent.nodes import retrieve_docs
+    from tests.stubs import StubRetriever
+
+    client, _ = make_client()
+    retriever = StubRetriever([docs_hit("anomaly-methods.md")])
+
+    update = await retrieve_docs(
+        AgentState(question="how is the z-score threshold used?", status="needs_docs"),
+        AgentDeps(llm=StubLLM(), client=client, retriever=retriever, retrieval_k=2),
+    )
+
+    assert update["status"] == "docs_ok"
+    assert update["doc_error"] is None
+    passage = update["doc_passages"][0]
+    assert passage.source == "anomaly-methods.md"
+    assert passage.score == 0.8
+    assert retriever.queries == [("how is the z-score threshold used?", 2)]
+
+
+async def test_retrieve_docs_reports_a_typed_error_without_an_index(
+    make_client: MakeClient,
+) -> None:
+    from sensor_triage.agent.nodes import retrieve_docs
+
+    client, _ = make_client()
+
+    update = await retrieve_docs(
+        AgentState(question="how does IQR work?", status="needs_docs"),
+        AgentDeps(llm=StubLLM(), client=client, retriever=None),
+    )
+
+    assert update["status"] == "docs_failed"
+    assert update["doc_error"]["code"] == "no_index"
+    assert update["doc_passages"] == []
+
+
+def test_agent_imports_without_the_rag_extra() -> None:
+    """The base install must work with Chroma absent: retrieval is optional."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    script = (
+        "import sys; sys.modules['chromadb'] = None; "
+        "import sensor_triage.agent.graph as graph; "
+        "assert graph.build_default_retriever() is None"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, cwd=root
+    )
+    assert result.returncode == 0, result.stderr

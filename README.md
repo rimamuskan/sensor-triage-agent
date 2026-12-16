@@ -7,7 +7,7 @@ the data.
 
 Built as interview prep for an Associate Agentic Application Developer role
 (LangGraph, MCP tool wrappers, RAG, golden-dataset evaluation), in four gated
-stages. **Stages 1, 2 and 3 are done. Stage 4 is next.**
+stages. **All four stages are done.**
 
 ## Stage 1: the MCP tools
 
@@ -36,10 +36,12 @@ can unit test.
 flowchart TD
     START([question]) --> classify_question
     classify_question -->|tool found| call_tool
+    classify_question -->|documentation question| retrieve_docs
     classify_question -->|no tool, or a missing detail| write_summary
     call_tool -->|ok| write_summary
     call_tool -->|retryable failure, attempts < 2| call_tool
     call_tool -->|permanent failure, or out of attempts| write_summary
+    retrieve_docs --> write_summary
     write_summary --> END([answer, or escalation])
 ```
 
@@ -48,18 +50,22 @@ Same thing as text, for a terminal:
 ```
 START -> classify_question -+-> call_tool -+-> write_summary -> END
                             |              |
-                            +--------------+  (retry once, only if retryable)
-                            \-> write_summary (no tool needed)
+                            |              +-> call_tool   (retry once, if retryable)
+                            +-> retrieve_docs -> write_summary
+                            \-> write_summary  (nothing to look up)
 ```
 
 | Node | What it does | Uses the model |
 | --- | --- | --- |
-| `classify_question` | turns the question into a tool name and typed arguments | yes, once |
+| `classify_question` | turns the question into a tool name and typed arguments, or says it is a documentation question | yes, once |
 | `call_tool` | runs that tool, counts the attempt, keeps the envelope | no |
-| `write_summary` | writes the answer from the data, or escalates honestly | yes, only when there is data |
+| `retrieve_docs` | takes a `DocsQuery` (question plus k) and returns a `DocsResult` (passages, or a typed reason there are none) | no |
+| `write_summary` | writes the answer from the data or the passages, or escalates honestly | yes, when there is something to say |
 
-Three nodes, as the spec asked. Escalation is a branch inside `write_summary`,
-not a fourth node.
+Four nodes. The spec capped the graph at three, and the docs lookup first lived
+inside `write_summary`; the cap was lifted so retrieval has its own typed input
+and output and its own place on the diagram. `DECISIONS.md` records that decision
+and its cost: one more edge, one more state value, one more node to test.
 
 **Failure path.** If the tool returns an error marked `retryable` and this was
 the first attempt, the conditional edge sends it back to `call_tool` once. If it
@@ -76,6 +82,10 @@ get the second attempt. That is a deliberate change from "always retry once".
 **No tool needed.** If the question is out of scope, or asks about a device
 without naming one, the classifier returns no tool, `call_tool` never runs, and
 the answer asks for the missing detail.
+
+**Documentation questions.** "How is the z-score threshold used?" is not a data
+question, so it goes to `retrieve_docs`, which searches the index described
+below. No platform call is made, and the answer names the document it came from.
 
 **A failing model does not crash the run.** If the model call fails at
 classification, the answer says the model call failed and that nothing was
@@ -134,11 +144,45 @@ python -m sensor_triage.rag "why does the spike check use the previous window?" 
 python -m scripts.rag_experiment          # re-runs the experiment and rewrites the doc
 ```
 
-**Retrieval is not wired into the graph yet.** The spec capped the graph at three
-nodes, so the index is standalone with its own command line. `DECISIONS.md`
-records that as the first open question, along with where each kind of fact
-belongs (prompt, index, tool, state) and why there is no ontology in this
-project.
+Retrieval is the `retrieve_docs` node, and the index also has its own command
+line for poking at it directly. `DECISIONS.md` records where each kind of fact
+belongs (prompt, index, tool, state), why there is no ontology in this project,
+and what is still open.
+
+## Stage 4: the golden dataset
+
+A golden dataset is a fixed list of questions with the answer each one should
+produce: which tool, which arguments, what the answer must contain. You run it
+after every change and the build fails when behaviour moves. It beats eyeballing
+because eyeballing tests the cases you happen to remember on the day you happen
+to look, while a golden set tests all of them every time, including the ones that
+only fail on a bad day: a dead platform, a rejected key, an unknown device.
+
+`tests/golden/cases.json` holds 25 cases:
+
+| Kind | Cases | What they pin down |
+| --- | --- | --- |
+| tool selection | 10 | which tool, and which arguments, for filters, windows and job ids |
+| error paths | 6 | unknown device, no anomalies, platform down, bad key, unfinished job, missing job |
+| ambiguity and scope | 2 | a device question with no device, and a question outside the platform |
+| documentation | 7 | no tool call, and the right document answering |
+
+Each case asserts the final status, the tool, the argument keys, the attempt
+count where it matters, and keywords the answer must contain. CI runs the file as
+its own step, so a regression shows up by case id in the workflow log.
+
+```bash
+python -m scripts.run_golden            # 25/25, stand-in model, no keys, no network
+python -m scripts.run_golden --live     # the same cases against the real model
+```
+
+Two limits, written into the code and the case notes. In CI the model is a
+deterministic stand-in (`sensor_triage/evals/stub_model.py`), so the suite locks
+the plumbing: routing, argument passing, retry, escalation and answer assembly.
+`--live` measures the model instead, and skips the answer keywords because those
+come from the fake platform's fixtures. The documentation cases assert which
+document answered rather than the exact wording, because chunk boundaries move
+whenever the docs change.
 
 ## How a call flows
 
@@ -166,7 +210,7 @@ pip install -r requirements.txt -r requirements-rag.txt
 
 cp .env.example .env      # set SENSOR_API_KEY, and LLM_API_KEY for real answers
 
-python -m pytest          # 69 tests, no keys, no network, no model downloads
+python -m pytest          # 109 tests, no keys, no network, no model downloads
 ```
 
 Ask the agent something, against a stand-in platform:
@@ -241,7 +285,7 @@ or a bad argument.
 
 ## Tests
 
-`python -m pytest` runs 69 tests in about a second, with no API keys and no
+`python -m pytest` runs 109 tests in about two seconds, with no API keys and no
 network:
 
 - `tests/test_platform_client.py` covers success, retry-then-success, retry
@@ -265,6 +309,9 @@ network:
   hashing embedder and checks retrieval, k, rebuild behaviour and an empty build.
 - `tests/test_experiment.py` covers the scoring functions and the generated
   document, so the table cannot drift from the numbers.
+- `tests/test_golden.py` runs all 25 golden cases and checks the dataset itself:
+  size, unique ids, the edge cases the spec named, and that no case asserts
+  nothing.
 - `tests/fake_platform.py` is a FastAPI stand-in with the same endpoints and
   response shapes, plus an API-key check and fault injection. `tests/stubs.py`
   holds the stub model. A counting transport and a fake clock make retries
@@ -317,6 +364,8 @@ sensor_triage/
     graph.py          the graph, compiled with its dependencies bound in
     __main__.py       ask one question from the command line
 tests/
+  golden/cases.json   the 25 golden cases
+  test_golden.py      one test per case, plus checks on the dataset itself
   fake_platform.py    stand-in platform with auth and fault injection
   stubs.py            stub model
   conftest.py         fixtures: fake platform, counting transport, fake clock
@@ -327,6 +376,9 @@ tests/
   test_chunking.py
   test_rag.py
   test_experiment.py
+  evals/
+    golden.py         the case model, the checks, the runner
+    stub_model.py     keyword routing stand-in, used by the golden runner
   rag/
     chunking.py       sentence packing, token budget, overlap
     embeddings.py     fastembed models, and a hashing embedder for tests
@@ -341,6 +393,7 @@ docs/
   rag_experiment.md   the chunking experiment, generated from the run
 DECISIONS.md          prompt vs index vs tool, per kind of fact, plus open questions
 scripts/rag_experiment.py  the experiment itself
+scripts/run_golden.py      the golden dataset, stand-in or live
 scripts/smoke_live.py      live check of the three tools
 scripts/mcp_stdio_smoke.py MCP client launch and one tool call over stdio
 .github/workflows/ci.yml
@@ -355,8 +408,13 @@ scripts/mcp_stdio_smoke.py MCP client launch and one tool call over stdio
   LangGraph is the only framework here and a test can swap the model without
   patching anything.
 
-## Next
+## Where it could go next
 
-- **Stage 4** a golden dataset of 20 to 30 cases (question, expected tool,
-  expected argument keys, expected answer keywords, including unknown device,
-  tool failure and ambiguous question) and a CI job that fails on regression.
+- Generate the numeric lines of the docs from the platform's `config.py` so the
+  index cannot quote a stale threshold (open question 1 in `DECISIONS.md`).
+- Add the platform's own README and docs to the corpus and re-run the chunking
+  experiment at a size where hit@3 can discriminate.
+- Add a `list_devices` tool, so "which devices do you have?" stops being an
+  unanswerable question.
+- Swap the default embedding model to the cheaper one that tied on quality, once
+  a bigger corpus confirms the tie.

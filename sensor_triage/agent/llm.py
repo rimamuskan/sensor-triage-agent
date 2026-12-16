@@ -14,7 +14,7 @@ is LangGraph itself, and tests swap a stub in without patching a framework.
 from __future__ import annotations
 
 import json
-from typing import Any, Protocol
+from typing import Any, Protocol, Sequence
 
 import httpx
 
@@ -27,12 +27,22 @@ CLASSIFY_PROMPT = """You turn one question about IoT sensor data into a JSON req
 Return ONLY a JSON object with these keys:
   intent: "anomalies" for flagged readings, "quality_score" for the data
           quality of an ingestion job, "device_stats" for statistics about one
-          device, or "unknown" when none of those can answer it
+          device, "docs" for questions about how the platform or its methods
+          work (definitions, formulas, thresholds, endpoints), or "unknown"
+          when none of those can answer it
   device_id: a device such as "DEV-001", or null
   metric: "temperature", "vibration" or "humidity", or null
   from_ts: ISO 8601 window start, or null
   to_ts: ISO 8601 window end, or null
   job_id: integer, or null
+"""
+
+DOCS_PROMPT = """You answer one question using only the documentation passages below.
+
+Rules:
+- Use only what the passages say. If they do not answer it, say so.
+- Name the document you took the answer from, in the form (see anomaly-methods.md).
+- Two or three sentences, plain text, no markdown, no preamble.
 """
 
 SUMMARY_PROMPT = """You answer one question about IoT sensor data using only the tool result below.
@@ -55,6 +65,12 @@ class LLM(Protocol):
         self, question: str, tool_name: str, data: dict[str, Any]
     ) -> str:
         """Write the answer from the tool's data."""
+        ...
+
+    async def answer_from_docs(
+        self, question: str, passages: Sequence[tuple[str, str]]
+    ) -> str:
+        """Answer from documentation passages, each as (source, text)."""
         ...
 
 
@@ -133,6 +149,19 @@ class OpenAICompatibleLLM:
             payload = payload[:6000] + "... (truncated)"
         user = f"Question: {question}\nTool: {tool_name}\nTool result: {payload}"
         return await self._complete(system=SUMMARY_PROMPT, user=user, json_object=False)
+
+    async def answer_from_docs(
+        self, question: str, passages: Sequence[tuple[str, str]]
+    ) -> str:
+        """Ask the model to answer from retrieved passages, naming the source."""
+        blocks = []
+        for source, text in passages:
+            trimmed = " ".join(text.split())
+            if len(trimmed) > 1200:
+                trimmed = trimmed[:1200] + "..."
+            blocks.append(f"[{source}] {trimmed}")
+        user = f"Question: {question}\n\nPassages:\n" + "\n\n".join(blocks)
+        return await self._complete(system=DOCS_PROMPT, user=user, json_object=False)
 
     async def _complete(self, *, system: str, user: str, json_object: bool) -> str:
         """One chat completion, with the provider's errors mapped to LLMError."""

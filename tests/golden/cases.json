@@ -1,0 +1,297 @@
+[
+  {
+    "id": "g01-anomalies-all",
+    "question": "which readings were flagged as anomalies?",
+    "expected_status": "answered",
+    "expected_tool": "list_anomalies",
+    "expected_answer_keywords": [
+      "\"total\": 3"
+    ],
+    "note": "no filters, so the whole fixture set comes back"
+  },
+  {
+    "id": "g02-anomalies-device",
+    "question": "which anomalies were flagged on DEV-001?",
+    "expected_status": "answered",
+    "expected_tool": "list_anomalies",
+    "expected_argument_keys": [
+      "device_id"
+    ],
+    "expected_answer_keywords": [
+      "\"total\": 2"
+    ],
+    "note": "device filter narrows 3 rows to 2"
+  },
+  {
+    "id": "g03-anomalies-metric",
+    "question": "show me the temperature anomalies",
+    "expected_status": "answered",
+    "expected_tool": "list_anomalies",
+    "expected_argument_keys": [
+      "metric"
+    ],
+    "expected_answer_keywords": [
+      "\"total\": 2"
+    ]
+  },
+  {
+    "id": "g04-anomalies-device-and-metric",
+    "question": "temperature anomalies on DEV-001",
+    "expected_status": "answered",
+    "expected_tool": "list_anomalies",
+    "expected_argument_keys": [
+      "device_id",
+      "metric"
+    ],
+    "expected_answer_keywords": [
+      "\"total\": 1"
+    ]
+  },
+  {
+    "id": "g05-anomalies-window",
+    "question": "anomalies between 2026-01-01T00:00:00 and 2026-01-01T06:00:00",
+    "expected_status": "answered",
+    "expected_tool": "list_anomalies",
+    "expected_argument_keys": [
+      "from_ts",
+      "to_ts"
+    ],
+    "expected_answer_keywords": [
+      "list_anomalies"
+    ]
+  },
+  {
+    "id": "g06-anomalies-device-and-window",
+    "question": "anomalies on DEV-001 between 2026-01-01T00:00:00 and 2026-01-01T06:00:00",
+    "expected_status": "answered",
+    "expected_tool": "list_anomalies",
+    "expected_argument_keys": [
+      "device_id",
+      "from_ts",
+      "to_ts"
+    ],
+    "expected_answer_keywords": [
+      "DEV-001"
+    ]
+  },
+  {
+    "id": "g07-quality-latest-job",
+    "question": "what is the data quality score for the last job?",
+    "expected_status": "answered",
+    "expected_tool": "get_quality_score",
+    "expected_answer_keywords": [
+      "98.98"
+    ],
+    "note": "no job id, so the platform defaults to the newest completed job"
+  },
+  {
+    "id": "g08-quality-named-job",
+    "question": "what is the quality score for job 2?",
+    "expected_status": "answered",
+    "expected_tool": "get_quality_score",
+    "expected_argument_keys": [
+      "job_id"
+    ],
+    "expected_answer_keywords": [
+      "\"job_id\": 2"
+    ]
+  },
+  {
+    "id": "g09-device-stats",
+    "question": "what are the stats for DEV-001?",
+    "expected_status": "answered",
+    "expected_tool": "get_device_stats",
+    "expected_argument_keys": [
+      "device_id"
+    ],
+    "expected_answer_keywords": [
+      "31.89491"
+    ]
+  },
+  {
+    "id": "g10-device-stats-window",
+    "question": "average temperature for DEV-001 between 2026-01-01T00:00:00 and 2026-01-01T01:00:00",
+    "expected_status": "answered",
+    "expected_tool": "get_device_stats",
+    "expected_argument_keys": [
+      "device_id",
+      "from_ts",
+      "to_ts"
+    ],
+    "expected_answer_keywords": [
+      "1000"
+    ]
+  },
+  {
+    "id": "g11-unknown-device",
+    "question": "stats for DEV-404",
+    "expected_status": "escalated",
+    "expected_tool": "get_device_stats",
+    "expected_argument_keys": [
+      "device_id"
+    ],
+    "expected_answer_keywords": [
+      "not_found"
+    ],
+    "expected_attempts": 1,
+    "note": "a 404 is permanent, so it must not be retried"
+  },
+  {
+    "id": "g12-device-with-no-anomalies",
+    "question": "anomalies on DEV-999",
+    "expected_status": "answered",
+    "expected_tool": "list_anomalies",
+    "expected_argument_keys": [
+      "device_id"
+    ],
+    "expected_answer_keywords": [
+      "\"total\": 0"
+    ],
+    "note": "no data is a valid answer, not an error"
+  },
+  {
+    "id": "g13-platform-down",
+    "question": "which anomalies on DEV-001?",
+    "expected_status": "escalated",
+    "expected_tool": "list_anomalies",
+    "expected_argument_keys": [
+      "device_id"
+    ],
+    "expected_answer_keywords": [
+      "could not retrieve data",
+      "upstream_unavailable"
+    ],
+    "expected_attempts": 2,
+    "platform": "unavailable",
+    "note": "one retry, then an honest escalation"
+  },
+  {
+    "id": "g14-bad-api-key",
+    "question": "which anomalies on DEV-001?",
+    "expected_status": "escalated",
+    "expected_tool": "list_anomalies",
+    "expected_argument_keys": [
+      "device_id"
+    ],
+    "expected_answer_keywords": [
+      "auth_error"
+    ],
+    "expected_attempts": 1,
+    "platform": "bad_key",
+    "note": "a rejected key must not be retried"
+  },
+  {
+    "id": "g15-ambiguous-no-device",
+    "question": "what is the average temperature?",
+    "expected_status": "escalated",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "device id"
+    ],
+    "note": "ambiguous: no device named, so ask instead of guessing one"
+  },
+  {
+    "id": "g16-out-of-scope",
+    "question": "what is the weather in Kolkata?",
+    "expected_status": "escalated",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "can't answer that"
+    ]
+  },
+  {
+    "id": "g17-unfinished-job",
+    "question": "quality score for job 409",
+    "expected_status": "escalated",
+    "expected_tool": "get_quality_score",
+    "expected_argument_keys": [
+      "job_id"
+    ],
+    "expected_answer_keywords": [
+      "conflict"
+    ],
+    "note": "409 means the job exists but has not finished"
+  },
+  {
+    "id": "g18-missing-job",
+    "question": "quality score for job 404",
+    "expected_status": "escalated",
+    "expected_tool": "get_quality_score",
+    "expected_argument_keys": [
+      "job_id"
+    ],
+    "expected_answer_keywords": [
+      "not_found"
+    ]
+  },
+  {
+    "id": "g19-docs-iqr",
+    "question": "how is the IQR multiplier used to set the fences?",
+    "expected_status": "answered",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "anomaly-methods.md"
+    ],
+    "note": "docs case: asserts which document answered, not the exact wording, because chunk boundaries move whenever the docs change"
+  },
+  {
+    "id": "g20-docs-spike",
+    "question": "why does the spike check use the previous window?",
+    "expected_status": "answered",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "anomaly-methods.md"
+    ],
+    "note": "docs case: asserts which document answered, not the exact wording, because chunk boundaries move whenever the docs change"
+  },
+  {
+    "id": "g21-docs-quality-weights",
+    "question": "what are the weights in the quality score?",
+    "expected_status": "answered",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "data-quality.md"
+    ],
+    "note": "docs case: asserts which document answered, not the exact wording, because chunk boundaries move whenever the docs change"
+  },
+  {
+    "id": "g22-docs-status-code",
+    "question": "what does a 409 mean for a quality report?",
+    "expected_status": "answered",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "platform-api.md"
+    ],
+    "note": "docs case: asserts which document answered, not the exact wording, because chunk boundaries move whenever the docs change"
+  },
+  {
+    "id": "g23-docs-imputation",
+    "question": "how are missing cells filled?",
+    "expected_status": "answered",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "data-quality.md"
+    ],
+    "note": "docs case: asserts which document answered, not the exact wording, because chunk boundaries move whenever the docs change"
+  },
+  {
+    "id": "g24-docs-zscore",
+    "question": "what does the z-score check flag?",
+    "expected_status": "answered",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "anomaly-methods.md"
+    ],
+    "note": "docs case: asserts which document answered, not the exact wording, because chunk boundaries move whenever the docs change"
+  },
+  {
+    "id": "g25-docs-temperature-range",
+    "question": "explain the plausible temperature range",
+    "expected_status": "answered",
+    "expected_tool": null,
+    "expected_answer_keywords": [
+      "sensor-types.md"
+    ],
+    "note": "docs case: asserts which document answered, not the exact wording, because chunk boundaries move whenever the docs change"
+  }
+]

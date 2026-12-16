@@ -35,3 +35,8 @@ jobs:
       # in-process and the retrieval tests use the hashing embedder.
       - name: Run the test suite
         run: python -m pytest -q
+
+      # The golden dataset is part of the suite above; this step repeats it on
+      # its own so a regression shows up by name in the workflow log.
+      - name: Run the golden dataset
+        run: python -m pytest tests/test_golden.py -q

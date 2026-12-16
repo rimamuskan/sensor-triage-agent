@@ -24,7 +24,29 @@ and it is where the question and the intermediate results actually live.
 | Error codes and what they mean | Prompt (short table), duplicated in the tool envelope | The agent needs them exactly when a call has failed. A retrieval round trip at that moment adds a second thing that can fail. The envelope carries `retryable`, so the rule is mostly mechanical. | If the code list grows, move it to a tool docstring and keep the routing rule in the prompt. |
 | The user's question and the intermediate tool results | Graph state | They are per-run data, not knowledge. Anything durable enough to index would be a leak of one user's run into another's retrieval. | Nothing. |
 | Model and provider choice | Environment | Deployment configuration, not something the model should reason about. | Nothing. |
+| What the agent is expected to do, case by case | The golden dataset (`tests/golden/cases.json`), not the prompt | A regression baseline is a test artefact. Putting it in the prompt would make the model recite its own test cases, and putting it in the index would let it quote them as facts. | If the set outgrows a single file, split it per intent, still as data. |
 | Why these choices were made | This file | Written for a human reviewer, not loaded into the agent. Putting it in the index would let the agent quote its own design notes as if they were facts about the data. | Nothing. |
+
+## One decision that changed
+
+The spec capped the graph at three nodes, so the first version answered
+documentation questions inside `write_summary`, with a branch and a helper. That
+worked, and it was the wrong shape. A retrieval step has its own input (a
+question and a k), its own output (passages, or a typed reason there are none)
+and its own failure modes, and burying it inside the node that writes prose made
+it invisible on the diagram and awkward to test on its own.
+
+The cap was lifted and `retrieve_docs` became a fourth node. What it cost: one
+more node, one more edge, two more state fields (`doc_passages`, `doc_error`) and
+one more block of node tests. What it bought: a typed contract a test can call
+directly, a diagram that shows where a documentation question goes, and a
+`write_summary` that only writes. The standalone `python -m sensor_triage.rag`
+command still works, and is still how you check the index without the agent.
+
+Worth saying out loud in an interview, because the interesting part is not the
+node. It is that the first version was defensible, the constraint was real, and
+the change was made when the constraint was lifted rather than left in place out
+of momentum.
 
 ## Why there is no ontology here
 
@@ -44,17 +66,7 @@ instead of a bigger index.
 
 ## Open questions
 
-1. **RAG is not wired into the graph yet.** The spec capped the graph at three
-   nodes, so `sensor_triage/rag` is a standalone index with its own command
-   line. That means the agent still answers "how is the z-score threshold used?"
-   with "I can't answer that from this platform", which is now false.
-   *Options:* a fourth `retrieve_docs` node, or route the `unknown` intent into
-   retrieval inside `write_summary`. *Lean:* the fourth node, because a node is
-   visible in the graph diagram and testable on its own, and because the
-   three-node cap was a learning constraint, not a product one. *Settled by:*
-   the user lifting the cap.
-
-2. **Thresholds have two sources of truth.** `docs/anomaly-methods.md` states
+1. **Thresholds have two sources of truth.** `docs/anomaly-methods.md` states
    3.0, 1.5, 4.0, window 7 and minimum 10 readings; the platform's `config.py`
    is the real source. If someone tunes the threshold, the index keeps answering
    with the old number, confidently. *Options:* generate the numeric lines of the
@@ -62,42 +74,45 @@ instead of a bigger index.
    keep the docs qualitative. *Lean:* generate at index time, because a stale
    number in a retrieval index is worse than no number.
 
-3. **The device list is not exposed as a tool.** `/devices` exists but the agent
+2. **The device list is not exposed as a tool.** `/devices` exists but the agent
    cannot ask "which devices do you have?", so it can only learn device ids from
    an anomaly or stats result. *Lean:* add `list_devices`, one more wrapper, no
    new logic.
 
-4. **Token counts are an approximation.** Chunk sizes are measured in words plus
+3. **Token counts are an approximation.** Chunk sizes are measured in words plus
    punctuation marks, not in the tokenizer the embedding model actually uses.
    Both configurations use the same counter, so the comparison holds, but the
    numbers are not what a provider would bill. *Lean:* use the model's own
    tokenizer for the experiment, keep the cheap counter for tests.
 
-5. **The corpus is too small to test retrieval properly.** 6,115 tokens and five
+4. **The corpus is too small to test retrieval properly.** 6,115 tokens and five
    documents means hit@3 saturates at 1.00 in every configuration, as
    `docs/rag_experiment.md` records. The experiment can only discriminate on
    hit@1 and MRR. *Lean:* add the platform's own README and docs to the corpus
    before drawing conclusions about chunk size.
 
-6. **The evaluation questions were written by the same person who wrote the
+5. **The evaluation questions were written by the same person who wrote the
    docs**, which flatters both models. *Lean:* have someone else write ten
    questions from the docs, or generate them from headings, and re-run.
 
-7. **Default embedding model.** The two models tied on every quality metric in
+6. **Default embedding model.** The two models tied on every quality metric in
    the recorded run, and `all-MiniLM-L6-v2` built the index faster in both
    configurations, roughly 0.4s against 2.3s at 800 tokens and 1.4s against 5.3s
    at 300 (exact numbers in `docs/rag_experiment.md`). The default is still
    `bge-small-en-v1.5`. *Lean:* switch the default to
    MiniLM on the evidence available, and revisit when the corpus grows.
 
-8. **Answers carry no citations.** Retrieval returns source and chunk index, but
-   nothing surfaces them to the user yet. *Lean:* return the source with the
-   answer once retrieval is in the graph, so a reader can check the claim.
+7. **Citations are asked for, not enforced.** The documentation prompt tells the
+   model to name the document it used, and the retrieval node passes the source
+   with every passage, but nothing checks that the answer did it, and answers
+   built from tool data carry no citation at all. *Lean:* put the source list in
+   the state next to the answer and check it in the golden set, so a missing
+   citation fails the build instead of relying on a prompt.
 
-9. **Chunk overlap is fixed at 40 tokens and was never tested.** It was chosen
+8. **Chunk overlap is fixed at 40 tokens and was never tested.** It was chosen
    to keep a sentence from being cut in half, not measured. *Lean:* add overlap
    to the experiment matrix once the corpus is bigger.
 
-10. **No reranker and no hybrid search.** At five documents, a reranker would be
+9. **No reranker and no hybrid search.** At five documents, a reranker would be
     ceremony. *Lean:* if questions start failing on exact identifiers rather than
     meaning, add BM25 alongside the vectors before reaching for a reranker.

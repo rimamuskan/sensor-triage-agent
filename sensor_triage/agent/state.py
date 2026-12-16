@@ -15,9 +15,18 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
-Intent = Literal["anomalies", "quality_score", "device_stats", "unknown"]
+Intent = Literal["anomalies", "quality_score", "device_stats", "docs", "unknown"]
 Status = Literal[
-    "new", "unclear", "tool_ok", "tool_failed", "model_failed", "answered", "escalated"
+    "new",
+    "unclear",
+    "needs_docs",
+    "docs_ok",
+    "docs_failed",
+    "tool_ok",
+    "tool_failed",
+    "model_failed",
+    "answered",
+    "escalated",
 ]
 Metric = Literal["temperature", "vibration", "humidity"]
 
@@ -33,6 +42,28 @@ class Classification(BaseModel):
     job_id: int | None = None
 
 
+class DocsQuery(BaseModel):
+    """What the retrieve_docs node asks for."""
+
+    question: str
+    k: int = 3
+
+
+class DocPassage(BaseModel):
+    """One retrieved documentation chunk."""
+
+    source: str
+    text: str
+    score: float
+
+
+class DocsResult(BaseModel):
+    """What retrieve_docs produces: passages, or a typed reason there are none."""
+
+    passages: list[DocPassage] = Field(default_factory=list)
+    error: dict[str, Any] | None = None
+
+
 class AgentState(BaseModel):
     """Everything one question carries from node to node."""
 
@@ -42,5 +73,7 @@ class AgentState(BaseModel):
     tool_args: dict[str, Any] = Field(default_factory=dict)
     tool_result: dict[str, Any] | None = None
     attempts: int = 0
+    doc_passages: list[DocPassage] = Field(default_factory=list)
+    doc_error: dict[str, Any] | None = None
     answer: str | None = None
     trace: Annotated[list[str], operator.add] = Field(default_factory=list)

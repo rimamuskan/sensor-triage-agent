@@ -7,9 +7,10 @@ nondeterminism.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
 from sensor_triage.agent.state import Classification
+from sensor_triage.rag.protocol import Hit
 
 
 class StubLLM:
@@ -21,11 +22,16 @@ class StubLLM:
         summary: str = "Stub summary written from the tool data.",
         classify_error: Exception | None = None,
         summary_error: Exception | None = None,
+        docs_answer: str = "Stub answer written from the retrieved passages.",
+        docs_error: Exception | None = None,
     ) -> None:
         self.classification = classification or Classification()
         self.summary = summary
         self.classify_error = classify_error
         self.summary_error = summary_error
+        self.docs_answer = docs_answer
+        self.docs_error = docs_error
+        self.docs_calls: list[tuple[str, list[tuple[str, str]]]] = []
         self.classify_calls: list[str] = []
         self.summary_calls: list[tuple[str, str, dict[str, Any]]] = []
 
@@ -42,3 +48,26 @@ class StubLLM:
         if self.summary_error is not None:
             raise self.summary_error
         return self.summary
+
+    async def answer_from_docs(
+        self, question: str, passages: Sequence[tuple[str, str]]
+    ) -> str:
+        self.docs_calls.append((question, list(passages)))
+        if self.docs_error is not None:
+            raise self.docs_error
+        return self.docs_answer
+
+
+class StubRetriever:
+    """A retriever that returns a scripted list of hits, or raises."""
+
+    def __init__(self, hits: list[Hit] | None = None, error: Exception | None = None) -> None:
+        self.hits = hits if hits is not None else []
+        self.error = error
+        self.queries: list[tuple[str, int]] = []
+
+    def search(self, query: str, k: int = 3) -> list[Hit]:
+        self.queries.append((query, k))
+        if self.error is not None:
+            raise self.error
+        return self.hits[:k]

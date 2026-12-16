@@ -25,6 +25,7 @@ from sensor_triage.rag.chunking import (
     load_documents,
 )
 from sensor_triage.rag.embeddings import Embedder
+from sensor_triage.rag.protocol import Retriever
 
 COLLECTION_NAME = "sensor_docs"
 

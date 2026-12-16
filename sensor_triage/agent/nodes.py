@@ -1,12 +1,15 @@
-"""The three nodes, written as pure functions.
+"""The four nodes, written as pure functions.
 
 A node receives the state plus an :class:`AgentDeps` bundle and returns only the
 fields it changed. No node reads the environment, opens a connection or writes a
 file, so each one can be tested on its own: pass a stub model and a client
 pointed at the fake platform and nothing else is involved.
 
-The graph has exactly three nodes by design. Escalation is a branch inside
-``write_summary``, not a fourth node, because the spec caps the graph at three.
+The graph has four nodes: classify, call_tool, retrieve_docs, write_summary. The
+spec originally capped it at three, and the docs half lived inside
+``write_summary``; the cap was lifted because a retrieval step has its own typed
+input and output and deserves to be visible on the diagram. DECISIONS.md records
+that change.
 """
 
 from __future__ import annotations
@@ -17,9 +20,16 @@ from typing import Any
 
 from sensor_triage import tools
 from sensor_triage.agent.llm import LLM
-from sensor_triage.agent.state import AgentState, Classification
+from sensor_triage.agent.state import (
+    AgentState,
+    Classification,
+    DocPassage,
+    DocsQuery,
+    DocsResult,
+)
 from sensor_triage.errors import LLMError
 from sensor_triage.platform_client import SensorPlatformClient
+from sensor_triage.rag.protocol import Retriever
 
 MAX_ATTEMPTS = 2  # the first call, plus one retry
 
@@ -30,8 +40,25 @@ MODEL_FAILED_MESSAGE = (
 
 CLARIFY_MESSAGE = (
     "I can't answer that from this platform. I can report flagged anomalies, "
-    "a job's data-quality score, or one device's statistics. For a device "
-    "question, include the device id, for example DEV-001."
+    "a job's data-quality score, or one device's statistics, and I can explain "
+    "how the methods work. For a device question, include the device id, for "
+    "example DEV-001."
+)
+
+NO_INDEX_MESSAGE = (
+    "That is a question about how the methods work, which needs the "
+    "documentation index, and no index is configured in this run. Nothing was "
+    "retrieved and nothing is estimated."
+)
+
+NO_PASSAGE_MESSAGE = (
+    "I searched the project documentation and found no passage that answers "
+    "that. Nothing is estimated."
+)
+
+RETRIEVAL_FAILED_MESSAGE = (
+    "The documentation search failed ({cause}), so there are no passages to "
+    "answer from. Nothing is estimated."
 )
 
 
@@ -41,14 +68,17 @@ class AgentDeps:
 
     llm: LLM
     client: SensorPlatformClient
+    retriever: Retriever | None = None
+    retrieval_k: int = 3
     max_attempts: int = MAX_ATTEMPTS
 
 
 def tool_call_for(classification: Classification) -> tuple[str | None, dict[str, Any]]:
     """Map a classification onto a tool name and arguments. Pure, no I/O.
 
-    Returns ``(None, {})`` when the question cannot be answered by a tool, or
-    when it needs a detail the user did not give (a device id).
+    Returns ``(None, {})`` when the question cannot be answered by a tool, when
+    it needs a detail the user did not give (a device id), or when it is a
+    documentation question for the retrieval node.
     """
     if classification.intent == "anomalies":
         args = {
@@ -85,7 +115,7 @@ def escalation_message(error: dict[str, Any], attempts: int) -> str:
 
 
 async def classify_question(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
-    """Ask the model what the question wants, then decide the tool call."""
+    """Ask the model what the question wants, then decide where it goes next."""
     try:
         classification = await deps.llm.classify(state.question)
     except LLMError as exc:
@@ -99,6 +129,13 @@ async def classify_question(state: AgentState, deps: AgentDeps) -> dict[str, Any
 
     tool_name, tool_args = tool_call_for(classification)
     if tool_name is None:
+        if classification.intent == "docs":
+            return {
+                "status": "needs_docs",
+                "tool_name": None,
+                "tool_args": {},
+                "trace": ["classify_question: intent=docs -> retrieve_docs"],
+            }
         return {
             "status": "unclear",
             "tool_name": None,
@@ -145,8 +182,92 @@ async def call_tool(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
     }
 
 
+async def run_retrieval(query: DocsQuery, deps: AgentDeps) -> DocsResult:
+    """Search the documentation index, turning every failure into a typed reason."""
+    if deps.retriever is None:
+        return DocsResult(error={"code": "no_index", "message": NO_INDEX_MESSAGE})
+    try:
+        hits = deps.retriever.search(query.question, k=query.k)
+    except Exception as exc:  # noqa: BLE001 - a search failure must not crash the run
+        return DocsResult(
+            error={
+                "code": "retrieval_failed",
+                "message": RETRIEVAL_FAILED_MESSAGE.format(cause=type(exc).__name__),
+            }
+        )
+    if not hits:
+        return DocsResult(error={"code": "no_passage", "message": NO_PASSAGE_MESSAGE})
+    return DocsResult(
+        passages=[
+            DocPassage(source=hit.source, text=hit.text, score=hit.score) for hit in hits
+        ]
+    )
+
+
+async def retrieve_docs(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
+    """Fourth node: answer the documentation half of the question from the index.
+
+    Typed input, typed output: it takes a :class:`DocsQuery` (question plus k)
+    and produces a :class:`DocsResult` (passages, or a typed reason there are
+    none), so a test can call the node and assert on its contract rather than on
+    a string.
+    """
+    result = await run_retrieval(
+        DocsQuery(question=state.question, k=deps.retrieval_k), deps
+    )
+    if result.error is not None:
+        return {
+            "status": "docs_failed",
+            "doc_passages": [],
+            "doc_error": result.error,
+            "trace": [f"retrieve_docs: {result.error['code']}"],
+        }
+    sources = ", ".join(dict.fromkeys(passage.source for passage in result.passages))
+    return {
+        "status": "docs_ok",
+        "doc_passages": result.passages,
+        "doc_error": None,
+        "trace": [f"retrieve_docs: {len(result.passages)} chunk(s) from {sources}"],
+    }
+
+
+async def answer_from_docs(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
+    """Write the answer from the passages ``retrieve_docs`` already found."""
+    passages = [(passage.source, passage.text) for passage in state.doc_passages]
+    sources = ", ".join(dict.fromkeys(passage.source for passage in state.doc_passages))
+    try:
+        answer = await deps.llm.answer_from_docs(state.question, passages)
+    except LLMError as exc:
+        return {
+            "status": "escalated",
+            "answer": (
+                f"I retrieved passages from {sources} but could not write an answer "
+                f"({exc.code}). Nothing is estimated."
+            ),
+            "trace": [f"write_summary: model failed answering from docs ({exc.code})"],
+        }
+    return {
+        "status": "answered",
+        "answer": answer,
+        "trace": [f"write_summary: answered from {len(passages)} doc chunk(s) in {sources}"],
+    }
+
+
 async def write_summary(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
-    """Write the answer, or escalate honestly. The only node that talks to the model twice."""
+    """Write the answer, or escalate honestly. The only node that composes prose."""
+    if state.status == "docs_ok":
+        return await answer_from_docs(state, deps)
+
+    if state.status == "docs_failed":
+        error = state.doc_error or {}
+        return {
+            "status": "escalated",
+            "answer": str(error.get("message", NO_PASSAGE_MESSAGE)),
+            "trace": [
+                f"write_summary: escalated, documentation lookup failed ({error.get('code')})"
+            ],
+        }
+
     if state.status == "model_failed":
         error = (state.tool_result or {}).get("error", {}) or {}
         return {
@@ -200,8 +321,12 @@ async def write_summary(state: AgentState, deps: AgentDeps) -> dict[str, Any]:
 
 
 def route_after_classify(state: AgentState) -> str:
-    """Tool call if the classifier found one, otherwise straight to the answer."""
-    return "call_tool" if state.tool_name else "write_summary"
+    """Tool call, documentation lookup, or straight to the answer."""
+    if state.tool_name:
+        return "call_tool"
+    if state.status == "needs_docs":
+        return "retrieve_docs"
+    return "write_summary"
 
 
 def route_after_tool(state: AgentState, max_attempts: int = MAX_ATTEMPTS) -> str:
