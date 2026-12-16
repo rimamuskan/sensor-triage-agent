@@ -76,3 +76,13 @@ class UpstreamUnavailable(PlatformError):
 
     code = "upstream_unavailable"
     retryable = True
+
+
+class LLMError(PlatformError):
+    """The model call failed or returned something unusable.
+
+    Not a platform error, but it uses the same envelope so a node can report
+    either kind of failure the same way.
+    """
+
+    code = "llm_error"

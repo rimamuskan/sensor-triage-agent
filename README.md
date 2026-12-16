@@ -2,13 +2,14 @@
 
 A small agent over my [IoT sensor data-quality platform](https://github.com/rimamuskan/iot-sensor-platform):
 it answers questions like "which devices are drifting and is the data trustworthy?"
-by calling three tools instead of guessing.
+by calling three tools instead of guessing, and says plainly when it could not get
+the data.
 
 Built as interview prep for an Associate Agentic Application Developer role
 (LangGraph, MCP tool wrappers, RAG, golden-dataset evaluation), in four gated
-stages. **Stage 1 (MCP tool wrapper) is done. Stages 2 to 4 are next.**
+stages. **Stages 1 and 2 are done. Stages 3 and 4 are next.**
 
-## What Stage 1 contains
+## Stage 1: the MCP tools
 
 Three MCP tools, each a typed wrapper over one REST endpoint of the platform:
 
@@ -19,29 +20,86 @@ Three MCP tools, each a typed wrapper over one REST endpoint of the platform:
 | `get_device_stats` | `GET /devices/{id}/stats` | count, mean, min, max, std, median, p95 per metric for one device |
 
 The spec asked for `get_device_history`. The platform has no raw-readings
-endpoint, so the tool wraps the aggregate stats endpoint and is named after
-what it actually returns.
+endpoint, so the tool wraps the aggregate stats endpoint and is named after what
+it actually returns.
+
+## Stage 2: the agent
+
+LangGraph runs three nodes over one typed state. LangGraph is a library for
+wiring a small state machine: you declare nodes (plain functions that take state
+and return the fields they changed), edges between them, and conditional edges
+that pick the next node from the current state. It handles the loop, the state
+merging and the stopping condition, so the agent logic stays ordinary Python you
+can unit test.
+
+```mermaid
+flowchart TD
+    START([question]) --> classify_question
+    classify_question -->|tool found| call_tool
+    classify_question -->|no tool, or a missing detail| write_summary
+    call_tool -->|ok| write_summary
+    call_tool -->|retryable failure, attempts < 2| call_tool
+    call_tool -->|permanent failure, or out of attempts| write_summary
+    write_summary --> END([answer, or escalation])
+```
+
+Same thing as text, for a terminal:
+
+```
+START -> classify_question -+-> call_tool -+-> write_summary -> END
+                            |              |
+                            +--------------+  (retry once, only if retryable)
+                            \-> write_summary (no tool needed)
+```
+
+| Node | What it does | Uses the model |
+| --- | --- | --- |
+| `classify_question` | turns the question into a tool name and typed arguments | yes, once |
+| `call_tool` | runs that tool, counts the attempt, keeps the envelope | no |
+| `write_summary` | writes the answer from the data, or escalates honestly | yes, only when there is data |
+
+Three nodes, as the spec asked. Escalation is a branch inside `write_summary`,
+not a fourth node.
+
+**Failure path.** If the tool returns an error marked `retryable` and this was
+the first attempt, the conditional edge sends it back to `call_tool` once. If it
+fails again, or if the error is permanent (`not_found`, `auth_error`), the graph
+goes straight to `write_summary`, which returns:
+
+> I could not retrieve data from the sensor platform after 2 attempt(s), so I
+> have no numbers to report. Cause: upstream_unavailable (could not reach the
+> platform at /anomalies: ConnectError). Nothing here is estimated or filled in.
+
+Retrying a 404 or a rejected key would just fail twice, so only transient errors
+get the second attempt. That is a deliberate change from "always retry once".
+
+**No tool needed.** If the question is out of scope, or asks about a device
+without naming one, the classifier returns no tool, `call_tool` never runs, and
+the answer asks for the missing detail.
+
+**The model is swappable.** `sensor_triage/agent/llm.py` defines a two-method
+protocol (`classify`, `summarise`). The real implementation posts to any
+OpenAI-shaped `/chat/completions` endpoint, so OpenAI, Groq, OpenRouter, Ollama
+or vLLM is an environment variable. Tests pass a stub with the same two methods,
+so the whole graph is tested with no key and no network.
 
 ## How a call flows
 
 ```
-MCP client (Stage 2: LangGraph agent)
-        |  MCP over stdio
-        v
-sensor_triage/mcp_server.py   three tools, typed arguments, docstrings
+python -m sensor_triage.agent "..."        or any MCP client
         |
         v
-sensor_triage/tools.py        envelope: {"ok": true, "data": ...}
-        |                              or {"ok": false, "error": {...}}
+sensor_triage/agent/graph.py   classify -> call_tool -> write_summary
+        |
+        v
+sensor_triage/tools.py         {"ok": true, "data": ...} or {"ok": false, "error": {...}}
+        |
         v
 sensor_triage/platform_client.py  API key, timeout, retries, error mapping
         |
         v
-IoT sensor platform (FastAPI)
+IoT sensor platform (FastAPI), or sensor_triage/mcp_server.py for an MCP client
 ```
-
-Two things this shape buys: the retry and failure logic is testable without MCP
-in the loop, and the model always receives data, never a stack trace.
 
 ## Quickstart
 
@@ -49,17 +107,18 @@ in the loop, and the model always receives data, never a stack trace.
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-cp .env.example .env      # set SENSOR_API_KEY and SENSOR_API_BASE_URL
+cp .env.example .env      # set SENSOR_API_KEY, and LLM_API_KEY for real answers
 
-python -m pytest -q       # 20 tests, no keys, no network
+python -m pytest          # 41 tests, no keys, no network
 ```
 
-Try it against a stand-in platform, with no real service running:
+Ask the agent something, against a stand-in platform:
 
 ```bash
 python -m tests.fake_platform          # port 8001, key: test-key
 SENSOR_API_BASE_URL=http://127.0.0.1:8001 SENSOR_API_KEY=test-key \
-  python -m scripts.smoke_live
+LLM_API_KEY=sk-... \
+  python -m sensor_triage.agent "which readings were flagged on DEV-001?" --trace
 ```
 
 Against the real platform:
@@ -73,7 +132,8 @@ curl -s -X POST -F "file=@data/sample_sensor_data.txt;type=text/plain" \
 
 # in this repo
 SENSOR_API_BASE_URL=http://127.0.0.1:8000 SENSOR_API_KEY=local-dev-key \
-  python -m scripts.smoke_live
+LLM_API_KEY=sk-... \
+  python -m sensor_triage.agent "what is the data quality score for the last job?"
 ```
 
 Run the MCP server itself with `python -m sensor_triage.mcp_server`. It speaks
@@ -88,15 +148,18 @@ MCP over stdio, so an MCP client launches it as a subprocess.
 | `SENSOR_API_TIMEOUT_SECONDS` | `5` | per-request timeout |
 | `SENSOR_API_MAX_RETRIES` | `2` | retries after the first attempt, so 3 tries |
 | `SENSOR_API_BACKOFF_BASE_SECONDS` | `0.5` | backoff is 0.5s, then 1s, then 2s, capped at 8s |
-| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` | openai, gpt-4o-mini | used from Stage 2; tests inject a stub |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | any OpenAI-shaped endpoint |
+| `LLM_MODEL` | `gpt-4o-mini` | model name for that endpoint |
+| `LLM_API_KEY` | none | required only for real answers; tests inject a stub |
+| `LLM_PROVIDER` | `openai` | label only, kept for readability in `.env` |
 
 The platform itself has no auth today, so the key is enforced on the tool side
-and the fake platform enforces it in tests. That keeps the auth-failure path
-real rather than hypothetical.
+and the fake platform enforces it in tests. That keeps the auth-failure path real
+rather than hypothetical.
 
 ## Failure behaviour
 
-Every tool returns one of two shapes:
+Every tool returns one of two shapes, and the agent treats both as data:
 
 ```json
 {"ok": true,  "data": { ... }}
@@ -104,7 +167,7 @@ Every tool returns one of two shapes:
                         "retryable": false, "details": {...}}}
 ```
 
-| `code` | When | Retried |
+| `code` | When | Retried by the client |
 | --- | --- | --- |
 | `auth_error` | key missing or rejected (401/403) | no |
 | `not_found` | no such device or job (404) | no |
@@ -112,45 +175,66 @@ Every tool returns one of two shapes:
 | `validation_error` | bad argument, e.g. unknown metric (400/422) | no |
 | `upstream_timeout` | request timed out | yes, then reported |
 | `upstream_unavailable` | 429, 5xx, or connection refused | yes, then reported |
+| `llm_error` | the model call failed or returned junk | no |
 
-Retries use exponential backoff and only cover transient failures. Retrying a
-wrong key or a bad argument would just burn time, so those raise on the first
-response.
+Two retry layers, doing different jobs: the client retries the same HTTP request
+to ride out a blip, and the graph retries the tool call once before escalating so
+a bad minute cannot turn into a wrong answer. Neither layer retries a wrong key
+or a bad argument.
 
 ## Tests
 
-`python -m pytest -q` runs 20 tests in about a second, with no API keys and no
+`python -m pytest` runs 41 tests in about a second, with no API keys and no
 network:
 
-- `tests/test_platform_client.py` covers the four cases the spec asked for
-  (success, retry-then-success, retry exhaustion, auth failure) plus the rest of
-  the error map: missing key, 404, 409, 422, timeouts, connection errors, query
-  parameter forwarding, and URL escaping of the device id.
-- `tests/test_tools.py` covers the envelope the model sees, including failures
-  arriving as data rather than exceptions, and calls a registered tool through
-  the MCP layer.
+- `tests/test_platform_client.py` covers success, retry-then-success, retry
+  exhaustion and auth failure, plus the rest of the error map: missing key, 404,
+  409, 422, timeouts, connection errors, query parameter forwarding and URL
+  escaping of the device id.
+- `tests/test_tools.py` covers the envelope the model sees, and calls a
+  registered tool through the MCP layer.
+- `tests/test_agent.py` tests each node alone (including that a node does not
+  mutate the state it was given), then whole graph runs: answered, retried then
+  escalated, permanent failure not retried, out-of-scope question with zero tool
+  calls, and a check that the graph still has exactly three nodes.
+- `tests/test_llm.py` checks the provider client against a mock transport: the
+  request body, the JSON-mode classification, the summary prompt, and typed
+  errors for a 429, junk output and a missing key.
 - `tests/fake_platform.py` is a FastAPI stand-in with the same endpoints and
-  response shapes, plus an API-key check and fault injection. Two small test
-  doubles make the retry behaviour assertable: a transport that counts requests
-  and a fake sleep that records backoff delays instead of waiting.
+  response shapes, plus an API-key check and fault injection. `tests/stubs.py`
+  holds the stub model. A counting transport and a fake clock make retries
+  assertable without sleeping.
 
 CI runs the same suite on Python 3.11 and 3.12.
 
 ## Verified against the real platform
 
-Run on 2026-12-16 against the real platform (job 1, the 5,016-row sample file),
-through `scripts/smoke_live.py`:
+Tools, run on 2026-12-16 against the real platform (job 1, the 5,016-row sample
+file) through `scripts/smoke_live.py`:
 
 | Tool | Result |
 | --- | --- |
-| `list_anomalies` | `ok`, total 182 flagged cells, first page returned 3 |
+| `list_anomalies` | `ok`, 182 flagged cells in total, first page returned 3 |
 | `get_quality_score` | `ok`, job 1, overall score 98.98, 5,016 total / 5,000 valid / 16 rejected / 212 imputed |
 | `get_device_stats("DEV-001")` | `ok`, 1,000 readings, temperature mean 31.89491, max 112.78, p95 40.5666 |
 | `get_device_stats("DEV-404")` | `ok: false`, `not_found`, the platform's own message kept |
 
-And the server itself, launched over stdio by a real MCP client
-(`scripts/mcp_stdio_smoke.py`): 3 tools listed, `get_device_stats` returned
-1,000 readings, an unknown device came back as `not_found` with `is_error: false`.
+The MCP server itself, launched over stdio by a real MCP client
+(`scripts/mcp_stdio_smoke.py`): 3 tools listed, `get_device_stats` returned 1,000
+readings, an unknown device came back as `not_found` with `is_error: false`.
+
+The graph, run against the same real platform with a scripted model (no
+`LLM_API_KEY` on that machine, so the model half is stubbed and the tool data is
+real):
+
+| Question | Result |
+| --- | --- |
+| anomalies on DEV-001 | answered, 1 attempt, 24 flagged cells handed to the summary step |
+| quality score for the last job | answered, 1 attempt, job 1, score 98.98 |
+| stats for DEV-001 | answered, 1 attempt, 1,000 readings |
+| stats for DEV-404 | escalated after 1 attempt, `not_found`, no retry |
+| anomalies with the platform unreachable | escalated after 2 attempts, `upstream_unavailable` |
+| "what is the weather in Kolkata?" | escalated with zero tool calls, asks for a device or a supported question |
 
 ## Layout
 
@@ -161,13 +245,22 @@ sensor_triage/
   platform_client.py  auth, timeout, retries, error mapping
   tools.py            the three tools as plain async functions
   mcp_server.py       MCP server over stdio
+  agent/
+    state.py          AgentState and Classification
+    llm.py            the model protocol, and an OpenAI-compatible client
+    nodes.py          the three nodes, the routing rules, the messages
+    graph.py          the graph, compiled with its dependencies bound in
+    __main__.py       ask one question from the command line
 tests/
   fake_platform.py    stand-in platform with auth and fault injection
+  stubs.py            stub model
   conftest.py         fixtures: fake platform, counting transport, fake clock
   test_platform_client.py
   test_tools.py
-scripts/smoke_live.py     live check against a running platform
-scripts/mcp_stdio_smoke.py MCP client launch, tool listing and one tool call over stdio
+  test_agent.py
+  test_llm.py
+scripts/smoke_live.py      live check of the three tools
+scripts/mcp_stdio_smoke.py MCP client launch and one tool call over stdio
 .github/workflows/ci.yml
 ```
 
@@ -176,14 +269,13 @@ scripts/mcp_stdio_smoke.py MCP client launch, tool listing and one tool call ove
 - The MCP Python SDK renamed `FastMCP` to `MCPServer` in v2.0, so most tutorials
   online (`from mcp.server.fastmcp import FastMCP`) do not import against the
   pinned `mcp==2.3.0`. The rename is why the version is pinned.
-- Stage 1 has no LLM in it. That is deliberate: the tools are the layer the
-  model calls, and they are worth proving before an agent sits on top.
+- The provider call is a small httpx client rather than a framework wrapper, so
+  LangGraph is the only framework here and a test can swap the model without
+  patching anything.
 
 ## Next
 
-- **Stage 2** LangGraph agent: `classify_question` -> `call_tool` -> `write_summary`,
-  a conditional edge that retries once then escalates, typed state, stub LLM in tests.
-- **Stage 3** mini RAG: Chroma over the README and 4 short docs, a chunking
+- **Stage 3** mini RAG: Chroma over this README and four short docs, a chunking
   experiment (300 vs 800 tokens, two embedding models, hit rate on 10 questions),
   plus `DECISIONS.md` on prompt vs RAG index vs REST tool.
 - **Stage 4** golden dataset of 20 to 30 cases and a CI job that fails on regression.
